@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from .db import Store
 from .llm import LLM, LLMError
+from .companion import build_system_prompt, detect_cues
 from .persona import system_prompt
 from .safety import wrap_untrusted
 
@@ -33,7 +34,8 @@ class Assistant:
         open_items = self.store.list_memories(kind="instruction,task,commitment,appointment", limit=15)
         today = self.store.recent_analyses(limit=8, since=local_midnight_utc_iso())
         recent = self.store.list_conversations(limit=6)
-        prefs = self.store.list_memories(kind="preference,goal", limit=10)
+        prefs = self.store.list_memories(kind="preference,goal,habit,progress,event", limit=25)
+        facts = [m for m in self.store.list_memories(kind="fact", limit=40) if m.get("pinned")][:10]
         parts = []
         if open_items:
             parts.append("Open instructions/tasks/appointments:\n" + "\n".join(_fmt_mem(m) for m in open_items))
@@ -54,26 +56,62 @@ class Assistant:
                 f"conv #{c['id']} ({c.get('started_at') or c['created_at']}): {c.get('title') or 'untitled'} — "
                 f"{(c.get('summary') or '')[:200]}" for c in recent))
         if prefs:
-            parts.append("User goals/preferences:\n" + "\n".join(_fmt_mem(m) for m in prefs))
+            parts.append("What you know about the user (goals, habits, progress, events, preferences):\n" +
+                         "\n".join(_fmt_mem(m) for m in prefs))
+        if facts:
+            parts.append("Facts the user told you about themselves:\n" + "\n".join(_fmt_mem(m) for m in facts))
         return "\n\n".join(parts) or "(memory is empty so far)"
+
+    def _history(self, limit: int = 16) -> list[dict]:
+        history = []
+        for m in self.store.recent_messages(limit=limit):
+            if m["text"]:
+                history.append({"role": "user" if m["direction"] == "in" else "assistant", "content": m["text"][:1500]})
+        return history
 
     def reply(self, text: str) -> str:
         settings = self.store.get_settings()
         prefs = [m["content"] for m in self.store.list_memories(kind="preference", limit=15)]
-        sys = system_prompt(settings, prefs) + (
-            "\nYou are chatting with the user on their phone. Answer from the MEMORY CONTEXT below; cite "
-            "conversation numbers like (conv #12) when you use them. If the memory doesn't contain the answer, "
-            "say so honestly instead of guessing. Keep replies short and natural. You cannot take actions; if the "
-            "user wants something saved/changed, tell them the command (/remember, /done <id>, /forget <id>).")
-        history = []
-        for m in self.store.recent_messages(limit=10):
-            if m["text"]:
-                history.append({"role": "user" if m["direction"] == "in" else "assistant", "content": m["text"][:1500]})
+        sys = build_system_prompt(settings, prefs, detect_cues(text)) + (
+            "\n\nYou're chatting with the user on their phone (Telegram). The MEMORY CONTEXT below is what you "
+            "remember: their goals, habits, past chats and recorded conversations. Use it naturally; cite conversation "
+            "numbers like (conv #12) only when you rely on a recorded conversation. Never make up memories. You can't "
+            "take actions yourself; if they want something saved or changed, mention the command (/remember, /goals, "
+            "/memory, /forget <id>, /personality).")
+        history = self._history()
+        if history and history[-1]["role"] == "user" and history[-1]["content"] == text[:1500]:
+            history = history[:-1]
         now = datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
         ctx = wrap_untrusted("MEMORY CONTEXT", self._context(text), 12000)
         msgs = [{"role": "system", "content": f"{sys}\nCurrent local time: {now}\n\n{ctx}"}] + history + [
             {"role": "user", "content": text}]
-        return self.llm.chat(msgs, temperature=0.5).strip()
+        return self.llm.chat(msgs, temperature=0.75).strip()
+
+    def reflect(self) -> str:
+        """Honest look at the user's recent habits and conversational patterns."""
+        settings = self.store.get_settings()
+        themes = self.store.theme_counts(days=30)
+        lessons = self.store.q("SELECT content, theme FROM memories WHERE kind='lesson' ORDER BY id DESC LIMIT 15")
+        convs = self.store.recent_analyses(limit=10)
+        goals = self.store.list_memories(kind="goal,habit", limit=15)
+        progress = self.store.list_memories(kind="progress", status=None, limit=15)
+        chats = [m["text"][:300] for m in self.store.recent_messages(limit=40) if m["direction"] == "in" and m["text"]
+                 and not m["text"].startswith("/")][-20:]
+        data = ("Coaching themes from recorded conversations (last 30 days): " +
+                (", ".join(f"{t['theme']} x{t['n']}" for t in themes) or "none") +
+                "\n\nRecent coaching points:\n" + ("\n".join(f"- {l['content']}" for l in lessons) or "none") +
+                "\n\nRecent analysed conversations:\n" + ("\n".join(f"- conv #{a['conversation_id']}: {a.get('title')}"
+                                                                     for a in convs) or "none") +
+                "\n\nGoals and habits:\n" + ("\n".join(_fmt_mem(m) for m in goals) or "none set") +
+                "\n\nLogged progress:\n" + ("\n".join(_fmt_mem(m) for m in progress) or "none") +
+                "\n\nThings the user said to you recently:\n" + ("\n".join(f"- {c}" for c in chats) or "none"))
+        msgs = [{"role": "system", "content": build_system_prompt(settings)},
+                {"role": "user", "content": "Reflect with me on my recent habits and conversational patterns. Name 2-3 "
+                 "patterns you actually see in the data (say which data), one thing I'm doing well, one thing that keeps "
+                 "holding me back, and one concrete thing to try this week. Label interpretations as interpretations. "
+                 "If there's too little data, say so and ask me a good question instead. Under 220 words.\n\n" +
+                 wrap_untrusted("MY DATA", data, 12000)}]
+        return self.llm.chat(msgs, temperature=0.6).strip()
 
     # ------------------------------------------------------------ digests
     def daily_summary(self) -> str | None:

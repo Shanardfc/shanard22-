@@ -19,29 +19,38 @@ from typing import Callable
 
 import httpx
 
+from datetime import date
+
+from . import companion as comp
 from .db import MEMORY_KINDS, Store
 from .llm import LLMError
 
 log = logging.getLogger(__name__)
 MAX_LEN = 4000
 
-HELP = """Here's what I can do:
-- Just talk to me: "what did my manager ask me to do yesterday?"
-/today – today's summary
-/recent – last few conversations
-/instructions – open instructions
-/tasks – open tasks, commitments, appointments
-/search <words> – search memory
-/remember <text> – save something (e.g. /remember goal: speak up more in meetings)
-/pref <text> – tell me how you like feedback (e.g. /pref be more direct)
-/done <id> – mark an item done
-/forget <id> – permanently delete a memory
-/quiet – toggle notifications on/off
-/brief – toggle brief mode (keep content off Telegram)
-/pause, /resume – pause/resume processing
-/status – system status
-/privacy – what is stored and where
-You can also send me a voice note, audio file or transcript file to analyse."""
+HELP = """Yo, it's Nexus. Just text me like a friend: life, plans, people, vibes, whatever.
+
+Modes (switch any time, add text to jump straight in, e.g. /deep is free will real?):
+/default – balanced me
+/bro – relaxed, funny, real talk
+/mentor – discipline, confidence, growth
+/spiritual – spirituality and self-reflection
+/deep – philosophy
+/personality – see or tune my dials (e.g. /personality humor 8)
+Or just tell me: "be more funny", "stop agreeing with everything", "be more direct".
+
+You and your growth:
+/reflect – honest look at your recent habits and patterns
+/goals – your goals and habits (/goals add ..., /goals done <id>, /goals progress <id> ...)
+/memory – what I remember (/fix <id> <text> to correct, /forget <id> to delete)
+/remember <text> – save something (e.g. /remember habit: no phone after midnight)
+/birth <YYYY-MM-DD> [time, place] – for astrology talk
+/pref <text> – how you like me to talk
+
+Your recorded conversations:
+/today, /recent, /instructions, /tasks, /search <words>, /done <id>
+/quiet, /brief, /pause, /resume, /status, /privacy
+Send a voice note, audio or transcript file to analyse it."""
 
 PRIVACY = """Privacy summary:
 - Recordings, transcripts and memory are stored only on your PC (SQLite, transcripts + chats encrypted).
@@ -229,16 +238,169 @@ class TelegramBot:
             return "Noted — tell me what was off any time, e.g. /pref less praise, more specifics."
         return "Glad it helped!"
 
+    # ------------------------------------------------------------ companion
+    def _chat(self, text: str) -> str:
+        changes = comp.parse_feedback(text)
+        if changes:
+            return self._apply_style_feedback(changes)
+        saved = []
+        for kind, content in comp.capture_memories(text):
+            mid = self.store.add_memory(kind, content, details="auto-saved from chat")
+            saved.append(f"{kind} #{mid}")
+        try:
+            reply = self.assistant.reply(text)
+        except LLMError as exc:
+            reply = f"My local AI isn't reachable right now ({exc}). Is Ollama running on your PC?"
+        if saved:
+            reply += f"\n\n📝 Noted ({', '.join(saved)}). /memory to see it, /forget <id> to undo."
+        return reply
+
+    def _apply_style_feedback(self, changes: list) -> str:
+        s, said = self.store, []
+        dials = comp.get_dials(s.get_settings())
+        for target, value in changes:
+            if target == "pref":
+                s.add_memory("preference", str(value), pinned=True, details="from style feedback")
+                said.append(f"saved preference: {value}")
+            else:
+                new = max(0, min(10, dials[target] + int(value)))
+                dials[target] = new
+                s.set_setting(f"dial_{target}", new)
+                said.append(f"{comp.DIALS[target][0].lower()} {'up' if value > 0 else 'down'} to {new}/10")
+        return "Bet. " + "; ".join(said) + ". Applies from your next message.\n\n" + comp.personality_card(s.get_settings())
+
+    def _set_mode(self, mode: str, arg: str) -> str:
+        self.store.set_setting("companion_mode", mode)
+        label = comp.MODES[mode][0]
+        if arg:
+            return self._chat(arg)
+        intro = {
+            "default": "Back to balanced me. What's on your mind?",
+            "bro": "Bro mode on 😎 What's good?",
+            "mentor": "Mentor mode. Let's talk standards. What are you working on, and what's actually in the way?",
+            "spiritual": "Spiritual mode 🔮 Where's your head and your energy at lately?",
+            "deep": "Deep mode. Pick a question that's been sitting with you, or I'll pick one.",
+        }[mode]
+        return f"[{label}] {intro}"
+
+    def _personality(self, arg: str) -> str:
+        s = self.store
+        parts = arg.lower().split()
+        if parts and parts[0] == "reset":
+            for k in comp.DIALS:
+                s.x("DELETE FROM settings WHERE key=?", (f"dial_{k}",))
+            s.set_setting("companion_mode", "default")
+            return "Reset to my default personality.\n\n" + comp.personality_card(s.get_settings())
+        aliases = {"funny": "humor", "humour": "humor", "spirit": "spiritual", "spirituality": "spiritual",
+                   "direct": "directness", "deep": "depth", "challenge": "pushback"}
+        if len(parts) == 2 and parts[1].isdigit():
+            key = aliases.get(parts[0], parts[0])
+            if key in comp.DIALS:
+                v = max(0, min(10, int(parts[1])))
+                s.set_setting(f"dial_{key}", v)
+                return f"{comp.DIALS[key][0]} set to {v}/10.\n\n" + comp.personality_card(s.get_settings())
+        return (comp.personality_card(s.get_settings()) +
+                "\n\nTune: /personality <humor|spiritual|directness|depth|pushback> <0-10>\n"
+                "Modes: /default /bro /mentor /spiritual /deep · /personality reset")
+
+    def _memory(self, arg: str) -> str:
+        s = self.store
+        if arg.lower().startswith("fix "):
+            return self._fix(arg[4:])
+        kinds = None if arg.lower() == "all" else "goal,habit,progress,event,preference,fact,note"
+        items = s.list_memories(kind=kinds, status=None if kinds else "open", limit=40)
+        if not items:
+            return "I don't remember anything about you yet. Tell me about your goals, or /remember something."
+        order = ["goal", "habit", "progress", "event", "preference", "fact", "note"]
+        items.sort(key=lambda m: (order.index(m["kind"]) if m["kind"] in order else 99, -m["id"]))
+        lines = [f"#{m['id']} {m['kind']}: {m['content'][:150]}" + (" ✅" if m.get("status") == "done" else "")
+                 for m in items]
+        return ("What I remember about you:\n" + "\n".join(lines) +
+                "\n\nCorrect: /fix <id> <new text> · Delete: /forget <id> · Everything incl. work items: /memory all")
+
+    def _fix(self, arg: str) -> str:
+        mid, _, new = arg.strip().partition(" ")
+        if not mid.lstrip("#").isdigit() or not new.strip():
+            return "Usage: /fix <id> <corrected text>"
+        ok = self.store.update_memory(int(mid.lstrip("#")), content=new.strip(), pinned=1)
+        return f"Updated #{mid.lstrip('#')} ✍️" if ok else f"No memory #{mid}."
+
+    def _goals(self, arg: str) -> str:
+        s = self.store
+        sub, _, rest = arg.partition(" ")
+        sub = sub.lower()
+        if sub == "add" and rest.strip():
+            return f"Goal #{s.add_memory('goal', rest.strip(), pinned=True)} locked in. I'll hold you to it."
+        if sub == "habit" and rest.strip():
+            return f"Habit #{s.add_memory('habit', rest.strip(), pinned=True)} saved. Small reps every day."
+        if sub == "done" and rest.strip().lstrip("#").isdigit():
+            return ("Goal done ✅ Respect. What's next?" if s.update_memory(int(rest.strip().lstrip("#")), status="done")
+                    else "No goal with that id.")
+        if sub == "progress":
+            gid, _, note = rest.strip().partition(" ")
+            if gid.lstrip("#").isdigit() and note.strip():
+                g = s.get_memory(int(gid.lstrip("#")))
+                if not g:
+                    return "No goal with that id."
+                pid = s.add_memory("progress", f"{note.strip()} (for #{g['id']}: {g['content'][:60]})", pinned=True)
+                return f"Logged progress #{pid}. That's how it's done."
+            return "Usage: /goals progress <goal id> <what you did>"
+        goals = s.list_memories(kind="goal,habit", status=None, limit=30)
+        if not goals:
+            return ("No goals yet. What do you actually want? Add one: /goals add <goal> or /goals habit <habit>. "
+                    "You can also just tell me \"my goal is ...\".")
+        progress = s.list_memories(kind="progress", status=None, limit=100)
+        lines = []
+        for g in goals:
+            n = sum(1 for p in progress if f"(for #{g['id']}:" in p["content"])
+            lines.append(f"#{g['id']} {'✅' if g['status'] == 'done' else '•'} [{g['kind']}] {g['content'][:120]}"
+                         + (f"  ({n} progress log{'s' if n != 1 else ''})" if n else ""))
+        return ("Your goals and habits:\n" + "\n".join(lines) +
+                "\n\n/goals add <goal> · /goals habit <habit> · /goals progress <id> <what you did> · /goals done <id>")
+
+    def _birth(self, arg: str) -> str:
+        m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})\b(.*)$", arg.strip())
+        if not m:
+            return "Usage: /birth YYYY-MM-DD [time, place], e.g. /birth 2003-05-14 7:30am Atlanta"
+        try:
+            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return "That date doesn't exist. Format: YYYY-MM-DD"
+        sign = comp.sun_sign(d)
+        extra = m.group(4).strip(" ,")
+        for old in self.store.list_memories(kind="fact", status=None, limit=200):
+            if old["content"].startswith("Birth data:"):
+                self.store.delete_memory(old["id"])
+        mid = self.store.add_memory("fact", f"Birth data: {d.isoformat()}" + (f", {extra}" if extra else "") +
+                                    f". Sun sign: {sign}.", pinned=True)
+        return (f"Saved (#{mid}). Sun sign: {sign} ☀️\nI can't calculate your moon or rising sign here. If you get them "
+                "from a birth chart site, tell me (e.g. /remember fact: moon in Leo, Scorpio rising). Astrology is a "
+                "lens for reflection, not science, but it can be a fun one.")
+
     def _handle_text(self, text: str) -> str:
         if not text.startswith("/"):
-            try:
-                return self.assistant.reply(text)
-            except LLMError as exc:
-                return f"My local AI isn't reachable right now ({exc}). Is Ollama running on your PC?"
+            return self._chat(text)
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@")[0].lower()
         arg = arg.strip()
         s = self.store
+        if cmd[1:] in comp.MODES:
+            return self._set_mode(cmd[1:], arg)
+        if cmd == "/personality":
+            return self._personality(arg)
+        if cmd == "/memory":
+            return self._memory(arg)
+        if cmd == "/fix":
+            return self._fix(arg)
+        if cmd == "/goals":
+            return self._goals(arg)
+        if cmd == "/birth":
+            return self._birth(arg)
+        if cmd == "/reflect":
+            try:
+                return self.assistant.reflect()
+            except LLMError as exc:
+                return f"My local AI isn't reachable right now ({exc})."
         if cmd in ("/start", "/help"):
             return HELP
         if cmd == "/privacy":

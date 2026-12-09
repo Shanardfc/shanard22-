@@ -40,6 +40,7 @@ class FakeLLM:
     def __init__(self, analysis=None):
         self.analysis = analysis or ANALYSIS
         self.calls = []
+        self.reply_text = "You have 3 open instructions from Dana (conv #1)."
 
     def health(self):
         return {"ok": True, "models": [self.model], "model_present": True}
@@ -48,7 +49,7 @@ class FakeLLM:
         self.calls.append({"messages": messages, "json_mode": json_mode})
         if json_mode:
             return json.dumps(self.analysis)
-        return "You have 3 open instructions from Dana (conv #1)."
+        return self.reply_text
 
 
 class FakeTelegramAPI:

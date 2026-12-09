@@ -19,7 +19,7 @@ from .crypto import Cipher
 
 MEMORY_KINDS = (
     "instruction", "task", "commitment", "appointment", "fact", "preference",
-    "goal", "lesson", "recommendation", "note",
+    "goal", "lesson", "recommendation", "note", "habit", "event", "progress",
 )
 
 SCHEMA = """

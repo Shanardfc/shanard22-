@@ -72,6 +72,14 @@ iOS can read incoming notifications aloud through compatible headphones (AirPods
   - Send it a **voice note, audio file or transcript** and it analyses it.
 - Every analysis message has 👍 / 👎 / *Shorter* / *More detail* buttons. Nexus adjusts its message length and how often it messages you.
 
+**Companion personality** (details in [docs/COMPANION.md](docs/COMPANION.md)):
+- Nexus is an original character: part spiritual philosopher, part funny friend, part calm older brother, part strategic advisor. It pushes back instead of agreeing with everything.
+- Modes switch instantly, without a restart: `/default`, `/bro`, `/mentor`, `/spiritual`, `/deep`. Add text to jump straight in: `/deep is free will real?`
+- `/personality` shows five dials (humour, spirituality, directness, depth, pushback). Set one with `/personality humor 8`, or just say *"be more funny"*, *"stop agreeing with everything"*, *"be more direct"*.
+- `/reflect` gives an honest look at your recent habits and patterns. `/goals` tracks goals, habits and progress. `/memory` shows what it remembers, `/fix 12 new text` corrects an entry and `/forget 12` deletes it.
+- It notices when you state a goal or habit ("my goal is...", "I'm trying to quit...") and saves it, telling you so you can undo it.
+- `/birth 2003-05-14 7:30am Atlanta` stores birth data for astrology talk. Nexus works out the sun sign and never invents moon or rising placements.
+
 **Dashboard** (http://127.0.0.1:8765):
 - Recent conversations with full coaching breakdowns (facts vs interpretations, misunderstandings, better phrasing).
 - Daily summary, reminders, memory search and editing, and an "Ask Nexus" chat.

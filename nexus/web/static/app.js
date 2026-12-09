@@ -16,7 +16,7 @@ async function api(path, opts = {}) {
 const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const postForm = (path, obj) => { const f = new FormData(); Object.entries(obj).forEach(([k, v]) => f.append(k, v)); return api(path, { method: "POST", body: f }); };
 const when = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
-const KINDS = ["instruction", "task", "commitment", "appointment", "fact", "preference", "goal", "lesson", "recommendation", "note"];
+const KINDS = ["instruction", "task", "commitment", "appointment", "fact", "preference", "goal", "habit", "progress", "event", "lesson", "recommendation", "note"];
 
 // ---------------------------------------------------------------- tabs
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
