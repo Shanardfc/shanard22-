@@ -45,4 +45,4 @@ Notes:
 - Did `doctor` pass?
 - Did the conversations' transcripts and summaries show up?
 - Optional: try `BEE_USE_STREAM=1` and restart Nexus. After your next Bee conversation, the activity log should show a sync within a minute or two instead of 15.
-  - If the stream disconnects every 2 minutes, start the proxy with a longer idle timeout, e.g. `bee proxy --idle-timeout 3600`.
+  - Start the proxy with `bee proxy --idle-timeout 0` (no idle timeout). The default is 120 s, and values above 255 are rejected; with a timeout, the live stream gets cut whenever it's quiet.
