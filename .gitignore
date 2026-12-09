@@ -9,3 +9,4 @@ data/
 *.key
 .pytest_cache/
 inbox/
+nexus-ai.zip
