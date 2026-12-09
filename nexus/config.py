@@ -37,6 +37,7 @@ class Config:
     ollama_model: str = "llama3.1:8b"
     ollama_num_ctx: int = 8192
     ollama_timeout: float = 300.0
+    ollama_num_gpu: int | None = None  # None = Ollama decides; 0 = CPU only
     # Transcription (faster-whisper, local)
     whisper_model: str = "small"
     whisper_device: str = "auto"  # auto | cuda | cpu
@@ -77,6 +78,7 @@ def load_config(env_file: str | os.PathLike | None = None, **overrides) -> Confi
         ollama_model=e("OLLAMA_MODEL", "llama3.1:8b"),
         ollama_num_ctx=int(e("OLLAMA_NUM_CTX", "8192")),
         ollama_timeout=float(e("OLLAMA_TIMEOUT", "300")),
+        ollama_num_gpu=int(e("OLLAMA_NUM_GPU")) if e("OLLAMA_NUM_GPU") else None,
         whisper_model=e("WHISPER_MODEL", "small"),
         whisper_device=e("WHISPER_DEVICE", "auto"),
         whisper_compute_type=e("WHISPER_COMPUTE_TYPE", "auto"),

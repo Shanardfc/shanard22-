@@ -33,7 +33,8 @@ class Engine:
         cfg.ensure_dirs()
         self.cipher = Cipher(cfg.home, enabled=cfg.encrypt_at_rest, use_keyring=use_keyring)
         self.store = Store(cfg.db_path, self.cipher)
-        self.llm = llm or OllamaLLM(cfg.ollama_url, cfg.ollama_model, cfg.ollama_num_ctx, cfg.ollama_timeout)
+        self.llm = llm or OllamaLLM(cfg.ollama_url, cfg.ollama_model, cfg.ollama_num_ctx, cfg.ollama_timeout,
+                                      cfg.ollama_num_gpu)
         self.analyzer = Analyzer(self.store, self.llm)
         self.assistant = Assistant(self.store, self.llm)
         self.transcriber = transcriber or Transcriber(cfg.whisper_model, cfg.whisper_device, cfg.whisper_compute_type,

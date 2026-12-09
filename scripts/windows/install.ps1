@@ -23,7 +23,8 @@ $pip = ".\.venv\Scripts\python.exe -m pip"
 if (Ask "Install Python packages (FastAPI, faster-whisper, ...) into .venv?") {
     & .\.venv\Scripts\python.exe -m pip install --upgrade pip
     & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-    if (Ask "You have an NVIDIA GPU. Install CUDA 12 libraries for GPU transcription (~1 GB)?") {
+    $hasNvidia = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -like "*NVIDIA*" }) -ne $null
+    if ($hasNvidia -and (Ask "NVIDIA GPU found. Install CUDA 12 libraries for GPU transcription (~1 GB)?")) {
         & .\.venv\Scripts\python.exe -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
     }
 }

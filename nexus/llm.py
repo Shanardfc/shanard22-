@@ -51,11 +51,13 @@ def parse_json(text: str) -> dict:
 
 
 class OllamaLLM:
-    def __init__(self, base_url: str, model: str, num_ctx: int = 8192, timeout: float = 300.0):
+    def __init__(self, base_url: str, model: str, num_ctx: int = 8192, timeout: float = 300.0,
+                 num_gpu: int | None = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.num_ctx = num_ctx
         self.timeout = timeout
+        self.num_gpu = num_gpu
 
     def health(self) -> dict:
         """Return {'ok': bool, 'models': [...], 'model_present': bool, 'error': str?}."""
@@ -75,6 +77,8 @@ class OllamaLLM:
             "stream": False,
             "options": {"temperature": temperature, "num_ctx": self.num_ctx},
         }
+        if self.num_gpu is not None:
+            payload["options"]["num_gpu"] = self.num_gpu  # 0 = run on CPU
         if json_mode:
             payload["format"] = "json"
         try:
