@@ -68,6 +68,8 @@ class Engine:
             self.assistant.locate = self.locator.now
             self.live = LiveCoach(self.store, ForegroundLLM(self._chat_llm, self.gate), lambda t: self._send(t, None),
                                   locate=self.locator.now)
+            if self.bot:
+                self.bot.live_status = self.live.status
         else:
             self.store.set_device("bee", "not configured", "Set BEE_ENABLED=1 and run `bee proxy` (see docs/BEE.md)")
         self.store.set_device("plaud", "import folder", f"Drop exports into {cfg.inbox_dir / 'plaud'}")

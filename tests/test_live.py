@@ -124,7 +124,7 @@ def test_full_analysis_is_told_about_live_alerts_and_coverage_is_logged(engine):
                                         ended_at="2100-01-01T00:00:00+00:00")
     pct = coach.coverage("777", final)
     assert pct == 100 and "uuid-1" not in coach.convs              # live copy freed after the comparison
-    assert any("live mode heard" in e["message"] for e in engine.store.events())
+    assert any("live mode heard 5 of 5 lines" in e["message"] for e in engine.store.events())
     engine.llm = FakeLLM()
     engine.analyzer.llm = engine.llm
     engine.process_one()
@@ -212,3 +212,17 @@ def test_pings_are_concrete_not_vague():
                       "the 50 ones")
     assert q.startswith("Not clear which numbers. Ask/say:")
     assert compose_alert("deadline", "I think you might want to note", "", "by Friday at noon") == 'Deadline: "by Friday at noon"'
+
+
+def test_live_status_shows_what_is_being_heard(engine):
+    from nexus.engine import Engine  # noqa: F401
+    coach, _ = _coach(engine, [])
+    engine.bot.live_status = coach.status
+    assert "Not hearing a conversation" in coach.status()
+    _feed(coach)
+    coach.tick()
+    st = coach.status()
+    assert "5 lines" in st and "1 checks" in st and "Fine, I'll get it done by Thursday" in st
+    engine.bot.handle_update({"update_id": 9001, "message": {"message_id": 9001, "chat": {"id": 42},
+                                                             "text": "/live status"}})
+    assert "Hearing a conversation: 5 lines" in engine.bot.api.sent[-1]["text"]

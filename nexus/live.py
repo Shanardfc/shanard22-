@@ -130,6 +130,8 @@ class _Conv:
         self.last_check = 0.0
         self.last_activity = time.monotonic()
         self.done = False
+        self.started = time.monotonic()
+        self.checks = 0
         self.scene = ""          # where/what, worked out during the conversation
         self.summary = ""        # Bee's own running title/summary, if it sends one
 
@@ -177,6 +179,9 @@ class LiveCoach:
                                "spoken_at": u.get("spoken_at") or u.get("start") or len(c.utts),
                                "start": u.get("start"), "_arrived": time.monotonic()})
                 c.last_activity = time.monotonic()
+                n = len(c.utts)
+            if n == 1 or n % 25 == 0:
+                log.info("Live: heard %d lines so far in this conversation", n)
             self.wake.set()
         elif event == "new-conversation":
             conv = payload.get("conversation") or {}
@@ -236,6 +241,7 @@ class LiveCoach:
             new_from = c.checked_chars
             new_utts = list(c.utts[c.checked_utts:])
             c.checked_chars, c.checked_utts, c.last_check = len(full), len(c.utts), time.monotonic()
+            c.checks += 1
         if len(full) - new_from < 20:
             return 0
         # Fast path: the fixed instructions plus the transcript from a stable starting point come first and only
@@ -377,6 +383,24 @@ class LiveCoach:
             self.last_sent = time.monotonic()
         return ok
 
+    def status(self) -> str:
+        """What live mode is hearing right now (for /live status)."""
+        now = time.monotonic()
+        with self.lock:
+            active = [c for c in self.convs.values() if c.utts and not c.done and now - c.last_activity < 1800]
+            lines = []
+            for c in sorted(active, key=lambda c: c.last_activity, reverse=True):
+                ago = int(now - max(u.get("_arrived", 0) for u in c.utts))
+                last = c.utts[-1]["text"]
+                lines.append(f"🎙️ Hearing a conversation: {len(c.utts)} lines, {len(_words(c.transcript()))} words, "
+                             f"last line {ago}s ago, {c.checks} checks.\nLast heard: \"{last[:120]}\"" +
+                             (f"\nScene: {c.scene}" if c.scene else ""))
+        on = "on" if self.enabled() else "OFF"
+        if not lines:
+            return (f"⚡ Live mode is {on}. Not hearing a conversation right now. As soon as your Bee picks up "
+                    "speech, lines show up here within a second or two.")
+        return f"⚡ Live mode is {on}.\n" + "\n\n".join(lines)
+
     # ----------------------------------------------------------- after
     def coverage(self, bee_id: str, final_transcript: str) -> float | None:
         """Compare what live mode heard with Bee's finished transcript; log it and free the live copy."""
@@ -391,6 +415,8 @@ class LiveCoach:
             return None
         pct = round(100 * sum(w in final_words for w in live_words) / len(live_words))
         final_len, live_len = len(_words(final_transcript)), len(live_words)
-        self.store.log("live", f"Bee conversation {bee_id}: live mode heard {live_len} words, {pct}% match Bee's "
-                               f"final transcript ({final_len} words)")
+        final_lines = sum(1 for ln in final_transcript.splitlines() if ln.strip())
+        self.store.log("live", f"Bee conversation {bee_id}: live mode heard {len(c.utts)} of {final_lines} lines, "
+                               f"{live_len} of {final_len} words; {pct}% of what it heard matches Bee's final "
+                               f"transcript")
         return pct

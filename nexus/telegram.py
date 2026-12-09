@@ -51,7 +51,7 @@ You and your growth:
 
 Your recorded conversations:
 /today, /recent, /instructions, /tasks, /search <words>, /done <id>
-/live – heads-ups while you're still talking (Bee)
+/live – heads-ups while you're still talking (Bee). /live status – what I'm hearing right now
 /here <where + what> – tell me what's going on (e.g. /here at IKEA buying a couch with my girl). /here clear, /here gps off
 /checkins – how often I text you first (/checkins off, /checkins 5, /checkins morning 8:30)
 /quiet, /brief, /pause, /resume, /status, /privacy
@@ -186,6 +186,7 @@ class TelegramBot:
         self.on_upload = on_upload
         self.status_fn = status_fn
         self.today_fn = today_fn
+        self.live_status: Callable[[], str] | None = None   # set by the engine when Bee live mode exists
         if configured_chat_id:
             store.set_setting("telegram_chat_id", configured_chat_id)
         if not self.chat_id and not store.get_setting("telegram_pair_code"):
@@ -578,6 +579,8 @@ class TelegramBot:
             return ((f"📍 You told me: {cur}" if cur else "📍 You haven't told me what you're up to.") +
                     (f"\n🛰️ Bee says you're at: {gps}" if gps else "") +
                     "\nTell me with /here <where + what>, e.g. /here at the barbershop, catching up with Mike.")
+        if cmd == "/live" and arg.lower() == "status":
+            return self.live_status() if self.live_status else "Live mode needs the Bee connection (BEE_ENABLED=1)."
         if cmd == "/live":
             on = s.get_setting("live_mode") == "1"
             s.set_setting("live_mode", "0" if on else "1")
