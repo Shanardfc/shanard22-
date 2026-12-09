@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import socket
+import sys
 import threading
 import time
 from typing import Callable, Protocol
@@ -120,6 +121,13 @@ class OllamaLLM:
                                 sock.shutdown(socket.SHUT_RDWR)
                             except OSError:
                                 pass
+                            if sys.platform == "win32":
+                                # Windows doesn't wake a blocked recv() on shutdown; closing the handle does.
+                                # detach() first so nothing else ever closes the same handle number again.
+                                try:
+                                    socket.close(sock.detach())
+                                except OSError:
+                                    pass
                             return
                 threading.Thread(target=watch, daemon=True, name="llm-preempt").start()
             conn.request("POST", (url.path.rstrip("/") or "") + "/api/chat", body=json.dumps(payload).encode(),
