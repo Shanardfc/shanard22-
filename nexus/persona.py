@@ -39,6 +39,8 @@ def system_prompt(settings: dict, preferences: list[str] | None = None) -> str:
     name = (settings.get("user_name") or "").strip()
     if name:
         p += f"\nThe user's name is {name}. In transcripts they may appear as '{name}', 'me' or a speaker label."
+    p += ("\nSpeaker labels like 'Unknown' or 'Speaker 2' can cover SEVERAL different people; use context (names, "
+          "roles) to tell them apart and say 'the other person' when unsure.")
     if preferences:
         p += "\nThe user's stated preferences for how you communicate (follow them):\n" + "\n".join(
             f"- {x}" for x in preferences[:15])
