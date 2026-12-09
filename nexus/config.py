@@ -35,6 +35,7 @@ class Config:
     # LLM (Ollama, local)
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.1:8b"
+    ollama_chat_model: str = ""   # optional smaller/faster model for chat replies; "" = use ollama_model
     ollama_num_ctx: int = 8192
     ollama_timeout: float = 300.0
     ollama_num_gpu: int | None = None  # None = Ollama decides; 0 = CPU only
@@ -76,6 +77,7 @@ def load_config(env_file: str | os.PathLike | None = None, **overrides) -> Confi
         archive_dir=Path(e("NEXUS_ARCHIVE") or home / "archive"),
         ollama_url=e("OLLAMA_URL", "http://127.0.0.1:11434"),
         ollama_model=e("OLLAMA_MODEL", "llama3.1:8b"),
+        ollama_chat_model=e("OLLAMA_CHAT_MODEL", ""),
         ollama_num_ctx=int(e("OLLAMA_NUM_CTX", "8192")),
         ollama_timeout=float(e("OLLAMA_TIMEOUT", "300")),
         ollama_num_gpu=int(e("OLLAMA_NUM_GPU")) if e("OLLAMA_NUM_GPU") else None,

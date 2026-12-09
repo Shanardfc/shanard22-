@@ -198,6 +198,25 @@ class Gate:
                 self._idle.wait(timeout=2.0)
 
 
+class ChatModelWithFallback(OllamaLLM):
+    """Fast chat model that quietly falls back to the main model if it isn't installed (e.g. still downloading)."""
+
+    def __init__(self, fast: OllamaLLM, main: OllamaLLM):
+        self.__dict__.update(fast.__dict__)
+        self.fast, self.main = fast, main
+
+    def chat(self, messages, **kw):
+        try:
+            return self.fast.chat(messages, **kw)
+        except LLMPreempted:
+            raise
+        except LLMError as exc:
+            if "not found" not in str(exc).lower():
+                raise
+            log.warning("Chat model %s not installed; using %s", self.model, self.main.model)
+            return self.main.chat(messages, **kw)
+
+
 class _Wrapped:
     def __init__(self, llm, gate: Gate):
         self.llm, self.gate = llm, gate

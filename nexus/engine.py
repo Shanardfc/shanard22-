@@ -18,7 +18,7 @@ from .crypto import Cipher
 from .db import Store
 from .integrations.bee import BeeClient, BeeSync, stream_enabled, stream_loop
 from .integrations.files import InboxWatcher, read_transcript_file, TEXT_EXTS
-from .llm import LLM, BackgroundLLM, ForegroundLLM, Gate, LLMError, OllamaLLM
+from .llm import LLM, BackgroundLLM, ChatModelWithFallback, ForegroundLLM, Gate, LLMError, OllamaLLM
 from .notify import Notifier
 from .telegram import TelegramAPI, TelegramBot
 from .transcribe import AUDIO_EXTS, TranscriptionUnavailable, Transcriber
@@ -37,7 +37,12 @@ class Engine:
                                       cfg.ollama_num_gpu)
         self.gate = Gate()
         self.analyzer = Analyzer(self.store, BackgroundLLM(self.llm, self.gate))
-        self.assistant = Assistant(self.store, ForegroundLLM(self.llm, self.gate))
+        chat_llm = self.llm
+        if cfg.ollama_chat_model and llm is None and cfg.ollama_chat_model != cfg.ollama_model:
+            chat_llm = ChatModelWithFallback(
+                OllamaLLM(cfg.ollama_url, cfg.ollama_chat_model, cfg.ollama_num_ctx, cfg.ollama_timeout,
+                          cfg.ollama_num_gpu), self.llm)
+        self.assistant = Assistant(self.store, ForegroundLLM(chat_llm, self.gate))
         self.transcriber = transcriber or Transcriber(cfg.whisper_model, cfg.whisper_device, cfg.whisper_compute_type,
                                                       cfg.whisper_language, download_root=cfg.home / "models")
         self.bot: TelegramBot | None = None
@@ -219,7 +224,9 @@ class Engine:
         elif not h["model_present"]:
             self.store.set_device("ollama", "error", f"Model missing — run: ollama pull {self.llm.model}")
         else:
-            self.store.set_device("ollama", "ready", f"Model {self.llm.model}")
+            chat = getattr(self.assistant.llm, "model", self.llm.model)
+            self.store.set_device("ollama", "ready", f"Model {self.llm.model}" +
+                                  (f", chat {chat}" if chat != self.llm.model else ""))
         return h
 
     def start(self) -> None:

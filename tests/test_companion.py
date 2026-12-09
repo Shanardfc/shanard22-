@@ -271,3 +271,28 @@ def test_ollama_client_streams_and_can_be_cut_off_mid_prompt():
         assert time.monotonic() - t0 < 2.5       # cut off during the silent phase, not after it
     finally:
         srv.shutdown()
+
+
+def test_separate_chat_model_with_fallback(tmp_path, monkeypatch):
+    from nexus.config import load_config
+    from nexus.llm import ChatModelWithFallback, LLMError
+    monkeypatch.setenv("NEXUS_HOME", str(tmp_path / "d"))
+    monkeypatch.setenv("OLLAMA_CHAT_MODEL", "llama3.2:3b")
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("BEE_ENABLED", raising=False)
+    cfg = load_config(env_file=tmp_path / "none.env")
+    e = Engine(cfg, transcriber=FakeTranscriber(), use_keyring=False)
+    assert e.llm.model == "llama3.1:8b"                    # analysis keeps the main model
+    assert e.assistant.llm.model == "llama3.2:3b"          # chat uses the fast one
+    assert e.analyzer.llm.model == "llama3.1:8b"
+
+    class Missing(OllamaLLM):
+        def chat(self, messages, **kw):
+            raise LLMError('Ollama error 404: {"error":"model llama3.2:3b not found"}')
+
+    class Main(OllamaLLM):
+        def chat(self, messages, **kw):
+            return "from main"
+
+    fb = ChatModelWithFallback(Missing("http://x", "llama3.2:3b"), Main("http://x", "llama3.1:8b"))
+    assert fb.chat([{"role": "user", "content": "hi"}]) == "from main"
