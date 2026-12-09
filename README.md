@@ -36,8 +36,8 @@ See **[docs/STATUS.md](docs/STATUS.md)** for what's verified working, what's unt
    powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
    ```
 3. **Create your Telegram bot** (2 minutes, on your iPhone).
-   1. In Telegram, open **@BotFather**, send `/newbot`, and pick a name. You get a token.
-   2. Paste the token into `.env` as `TELEGRAM_BOT_TOKEN=...`
+   1. In Telegram, open **@BotFather**, send `/newbot`, and pick a name. You get a token. Treat it like a password and don't paste it into chats.
+   2. Run `powershell -ExecutionPolicy Bypass -File scripts\windows\setup-telegram.ps1`. It asks for the token in a hidden prompt, finds your chat ID after you send `/start` to the bot, saves both to `.env`, and sends a test message to your iPhone.
 4. **Start Nexus.**
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\windows\start.ps1
