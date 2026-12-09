@@ -75,7 +75,9 @@ class CheckIns:
             return None
         morning = s.get("checkin_morning", "09:00")
         if self._get("checkin_morning_date") != today and now.strftime("%H:%M") >= morning:
-            return "morning"
+            if now.hour < 12:
+                return "morning"
+            self.store.set_setting("checkin_morning_date", today)   # missed the morning slot: skip, no 4 pm "good morning"
         if now.strftime("%H:%M") < morning:
             return None
         last_id = self._get("checkin_last_msg_id")

@@ -96,7 +96,14 @@ def test_checkins_command(engine):
 def test_engine_scheduler_sends_checkin_to_telegram(engine):
     engine.store.set_setting("checkin_morning", "00:00")
     engine.store.set_setting("daily_summary_enabled", "0")
+    engine.checkins.now = lambda: datetime(2026, 12, 10, 9, 30)
     n = len(engine.bot.api.sent)
     engine._scheduler_tick()
     assert len(engine.bot.api.sent) == n + 1
     assert any("check-in" in e["message"] for e in engine.store.events())
+
+
+def test_no_morning_message_in_the_afternoon(engine):
+    ci, clock, sent = _setup(engine, "2026-12-10 16:00")
+    assert ci.due() != "morning"
+    assert engine.store.get_setting("checkin_morning_date") == "2026-12-10"
