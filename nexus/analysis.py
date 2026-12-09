@@ -14,6 +14,7 @@ from .db import Store
 from .llm import LLM, LLMError, parse_json
 from .persona import COACHING_THEMES, system_prompt
 from .safety import injection_flags, wrap_untrusted
+from .situation import context_line, situation_at
 
 log = logging.getLogger(__name__)
 
@@ -195,11 +196,13 @@ class Analyzer:
                 end = (datetime.fromisoformat(end) + timedelta(minutes=10)).isoformat(timespec="seconds")
             except ValueError:
                 pass
-        alerts = [a for a in self.store.live_alerts(bee_id=str(conv["external_id"]), start=conv.get("started_at"),
-                                                    end=end) if a.get("sent")]
+        rows = self.store.live_alerts(bee_id=str(conv["external_id"]), start=conv.get("started_at"), end=end)
+        alerts = [a for a in rows if a.get("sent") and a.get("kind") != "scene"]
+        scenes = [a["text"] for a in rows if a.get("kind") == "scene"]
+        scene = f"SCENE worked out during the conversation (a guess, may be wrong): {scenes[-1]}\n" if scenes else ""
         if not alerts:
-            return ""
-        return ("LIVE HEADS-UPS ALREADY SENT during this conversation (from a partial live transcript):\n" +
+            return scene.strip()
+        return scene + ("LIVE HEADS-UPS ALREADY SENT during this conversation (from a partial live transcript):\n" +
                 "\n".join(f"- [{a['kind']}] {a['text']}" for a in alerts) +
                 "\nYou now have the full transcript. Still list every instruction/commitment/deadline in the JSON, but in "
                 "\"message\" don't repeat these as news. If one was wrong or incomplete, correct it clearly "
@@ -251,6 +254,10 @@ class Analyzer:
             "(2026-03-05) if no time was given. Use null if no date was mentioned.",
             "THEMES: " + ", ".join(COACHING_THEMES),
         ]
+        told = situation_at(self.store, conv_local)
+        if told:
+            ctx.append(context_line(told) + "\nUse it to understand who's who (e.g. staff vs. you, boss vs. friend) "
+                       "and what's background. Never contradict it.")
         pc = self._pattern_context()
         if pc:
             ctx.append(pc)

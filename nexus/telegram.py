@@ -23,6 +23,7 @@ import httpx
 from datetime import date
 
 from . import companion as comp
+from . import situation as sit
 from .db import MEMORY_KINDS, Store
 from .llm import LLMError
 
@@ -51,6 +52,7 @@ You and your growth:
 Your recorded conversations:
 /today, /recent, /instructions, /tasks, /search <words>, /done <id>
 /live – heads-ups while you're still talking (Bee)
+/here <where + what> – tell me what's going on (e.g. /here at IKEA buying a couch with my girl). /here clear
 /checkins – how often I text you first (/checkins off, /checkins 5, /checkins morning 8:30)
 /quiet, /brief, /pause, /resume, /status, /privacy
 Send a voice note, audio or transcript file to analyse it."""
@@ -323,6 +325,9 @@ class TelegramBot:
         if changes:
             return self._apply_style_feedback(changes)
         saved = []
+        located = sit.looks_like_situation(text)
+        if located:
+            sit.set_situation(self.store, text)
         for kind, content in comp.capture_memories(text):
             mid = self.store.add_memory(kind, content, details="auto-saved from chat")
             saved.append(f"{kind} #{mid}")
@@ -333,6 +338,8 @@ class TelegramBot:
             reply = f"My local AI isn't reachable right now ({exc}). Is Ollama running on your PC?"
         if saved:
             reply += f"\n\n📝 Noted ({', '.join(saved)}). /memory to see it, /forget <id> to undo."
+        if located:
+            reply += "\n\n📍 Got where you're at; live tips will use it. (/here to check, /here clear to reset)"
         live.finish(reply)
         return None   # already delivered
 
@@ -552,6 +559,17 @@ class TelegramBot:
                     f"you've been quiet {st.get('checkin_gap_hours', '4')}h+, max {st.get('checkins_per_day', '3')}/day, "
                     "never in quiet hours, never double-texting.\n"
                     "/checkins off · /checkins on · /checkins 5 (per day) · /checkins morning 8:30")
+        if cmd == "/here":
+            if arg.strip().lower() in {"clear", "off", "reset", "none"}:
+                sit.clear_situation(s)
+                return "📍 Cleared. I'll go off the conversation itself."
+            if arg.strip():
+                sit.set_situation(s, arg)
+                return (f"📍 Got it: {arg.strip()}. Live tips and the debrief will use that for the next "
+                        f"{sit.VALID_HOURS}h (or until you send a new /here).")
+            cur = sit.situation_at(s)
+            return (f"📍 Right now I've got: {cur}" if cur else "📍 I don't know where you're at right now.") + \
+                "\nTell me with /here <where + what>, e.g. /here at the barbershop, catching up with Mike."
         if cmd == "/live":
             on = s.get_setting("live_mode") == "1"
             s.set_setting("live_mode", "0" if on else "1")

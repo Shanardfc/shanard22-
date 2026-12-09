@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from .db import Store
 from .llm import LLM, LLMError
 from .companion import build_system_prompt, cue_note, detect_cues
+from .situation import context_line, situation_at
 from .persona import system_prompt
 from .safety import wrap_untrusted
 
@@ -84,7 +85,8 @@ class Assistant:
         if history and history[-1]["role"] == "user" and history[-1]["content"] == text[:600]:
             history = history[:-1]
         now = datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
-        turn = f"Current local time: {now}\n" + wrap_untrusted("MEMORY CONTEXT", self._context(text), 5000)
+        here = context_line(situation_at(self.store))
+        turn = f"Current local time: {now}\n" + (here + "\n" if here else "") + wrap_untrusted("MEMORY CONTEXT", self._context(text), 5000)
         note = cue_note(detect_cues(text))
         if note:
             turn += "\n" + note

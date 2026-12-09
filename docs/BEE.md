@@ -64,3 +64,16 @@ Live mode needs `BEE_USE_STREAM=1` and the `bee proxy` running with `--idle-time
 6. **Coverage check.** When Bee's finished transcript is imported, Nexus logs how much of what live mode heard matches it, e.g. "live mode heard 412 words, 97% match…".
 
 **Status:** built and tested against the documented payloads. It still needs confirming against a real conversation on your account, i.e. that `new-utterance` events actually arrive and that the coverage line shows up in the dashboard's activity log.
+
+### Knowing where you are and what you're doing
+
+Live checks and the debrief get a "WHAT'S GOING ON" block so they read the scene correctly (staff vs. friend vs. boss,
+what's background noise):
+
+- **What you tell Nexus** – `/here at IKEA buying a couch with my girl`, or just text "I'm at the barbershop…".
+  It counts for 4 hours or until you send a new one; `/here` shows it, `/here clear` resets it.
+- **The scene** the live check works out from the conversation itself (only from clear evidence), carried from check
+  to check and passed to the debrief as a guess.
+- **Bee's own running title/summary** of the conversation, when the stream sends one.
+
+Stored on your PC only, encrypted. Bee's location data (`/v1/locations`) is still **not** used; that needs your OK.
