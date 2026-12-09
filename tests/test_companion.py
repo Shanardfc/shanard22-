@@ -13,7 +13,7 @@ def _msg(text, uid=[0]):  # noqa: B006 - simple counter
 
 
 def _system(engine):
-    return engine.llm.calls[-1]["messages"][0]["content"]
+    return "\n".join(m["content"] for m in engine.llm.calls[-1]["messages"] if m["role"] == "system")
 
 
 def test_modes_switch_live_and_reach_prompt(engine):
@@ -158,5 +158,116 @@ def test_personality_and_memory_survive_restart(cfg, engine):
     assert kinds["goal"] == "read 20 pages a day" and "wake up at 6" in kinds["habit"]
     # previous chat messages come back as conversation history
     again.bot.handle_update(_msg("what was I working on?"))
-    hist = [m["content"] for m in again.llm.calls[-1]["messages"][1:]]
+    hist = [m["content"] for m in again.llm.calls[-1]["messages"] if m["role"] != "system"]
     assert any("wake up at 6" in h for h in hist)
+
+
+# ------------------------------------------------------------------ speed
+import threading  # noqa: E402
+import time  # noqa: E402
+
+from nexus.llm import BackgroundLLM, ForegroundLLM, Gate, LLMPreempted, OllamaLLM  # noqa: E402
+
+
+class StreamingOllama(OllamaLLM):
+    """Stands in for Ollama: streams tokens, honours abort like the real client."""
+
+    def __init__(self):
+        super().__init__("http://x", "m")
+        self.calls = []
+
+    def chat(self, messages, *, json_mode=False, temperature=0.4, on_token=None, abort=None, max_tokens=None):
+        self.calls.append("bg" if abort else "fg")
+        out = ""
+        for word in "Lowkey you might be overthinking it. What actually happened today, though?".split(" "):
+            if abort and abort():
+                raise LLMPreempted("preempted")
+            out += word + " "
+            if on_token:
+                on_token(word + " ")
+            time.sleep(0.01)
+        return out.strip()
+
+
+def test_chat_reply_streams_into_telegram(engine):
+    llm = StreamingOllama()
+    engine.assistant.llm = ForegroundLLM(llm, engine.gate)
+    api = engine.bot.api
+    engine.bot.handle_update(_msg("I think I'm overthinking everything"))
+    methods = [m for m, _ in api.calls]
+    assert "sendChatAction" in methods                      # typing… shown immediately
+    first = api.sent[-1]["text"]
+    assert first.endswith(" …") and len(first) < 60         # first words appear early
+    edits = [p for m, p in api.calls if m == "editMessageText"]
+    assert edits and edits[-1]["text"].endswith("though?")  # final edit is the full reply, no "…"
+    assert engine.store.recent_messages(1)[0]["text"].endswith("though?")
+
+
+def test_chat_preempts_background_analysis():
+    gate = Gate(grace=0.3)
+    llm = StreamingOllama()
+    slow = threading.Event()
+
+    class SlowOllama(StreamingOllama):
+        def chat(self, messages, *, abort=None, **kw):
+            if abort:
+                self.calls.append("bg")
+                for _ in range(200):
+                    if abort():
+                        raise LLMPreempted("preempted")
+                    slow.set()
+                    time.sleep(0.01)
+                return "analysis done"
+            return super().chat(messages, **kw)
+
+    slow_llm = SlowOllama()
+    bg, fg = BackgroundLLM(slow_llm, gate), ForegroundLLM(slow_llm, gate)
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("bg", bg.chat([{"role": "user", "content": "x"}])))
+    t.start()
+    slow.wait(2)
+    assert fg.chat([{"role": "user", "content": "hi"}]).endswith("though?")   # chat ran without waiting
+    t.join(10)
+    assert result["bg"] == "analysis done"
+    assert slow_llm.calls.count("bg") == 2                  # interrupted once, then retried after the chat
+    assert llm.calls == []
+
+
+def test_ollama_client_streams_and_can_be_cut_off_mid_prompt():
+    """Real OllamaLLM against a tiny fake server: tokens stream, and abort works even before the first token."""
+    import json as _json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            if body["messages"][-1]["content"] == "slow":
+                time.sleep(3)                     # "reading the prompt": no output yet
+            for w in ["Hey", " there", "!"]:
+                self.wfile.write((_json.dumps({"message": {"content": w}, "done": False}) + "\n").encode())
+                self.wfile.flush()
+            self.wfile.write(b'{"done": true}\n')
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        llm = OllamaLLM(f"http://127.0.0.1:{srv.server_port}", "m", timeout=10)
+        got = []
+        assert llm.chat([{"role": "user", "content": "hi"}], on_token=got.append) == "Hey there!"
+        assert got == ["Hey", " there", "!"]
+        t0 = time.monotonic()
+        stop_at = t0 + 0.6
+        try:
+            llm.chat([{"role": "user", "content": "slow"}], abort=lambda: time.monotonic() > stop_at)
+            raise AssertionError("should have been preempted")
+        except LLMPreempted:
+            pass
+        assert time.monotonic() - t0 < 2.5       # cut off during the silent phase, not after it
+    finally:
+        srv.shutdown()

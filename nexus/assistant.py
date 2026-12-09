@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from .db import Store
 from .llm import LLM, LLMError
-from .companion import build_system_prompt, detect_cues
+from .companion import build_system_prompt, cue_note, detect_cues
 from .persona import system_prompt
 from .safety import wrap_untrusted
 
@@ -30,8 +30,8 @@ class Assistant:
         self.llm = llm
 
     def _context(self, question: str) -> str:
-        found = self.store.search(question, limit=6)
-        open_items = self.store.list_memories(kind="instruction,task,commitment,appointment", limit=15)
+        found = self.store.search(question, limit=5)
+        open_items = self.store.list_memories(kind="instruction,task,commitment,appointment", limit=10)
         today = self.store.recent_analyses(limit=8, since=local_midnight_utc_iso())
         recent = self.store.list_conversations(limit=6)
         prefs = self.store.list_memories(kind="preference,goal,habit,progress,event", limit=25)
@@ -47,7 +47,7 @@ class Assistant:
                 f"{c.get('title')} — {c.get('summary') or ''}" for c in found["conversations"]))
         if found["snippets"]:
             parts.append("Transcript excerpts:\n" + "\n".join(
-                f"[conv #{s['conversation_id']} {s['when']}] …{s['snippet']}…" for s in found["snippets"][:4]))
+                f"[conv #{s['conversation_id']} {s['when']}] …{s['snippet']}…" for s in found["snippets"][:2]))
         if today:
             parts.append("Today's analysed conversations:\n" + "\n".join(
                 f"conv #{a['conversation_id']}: {a.get('title')}" for a in today))
@@ -66,25 +66,32 @@ class Assistant:
         history = []
         for m in self.store.recent_messages(limit=limit):
             if m["text"]:
-                history.append({"role": "user" if m["direction"] == "in" else "assistant", "content": m["text"][:1500]})
+                history.append({"role": "user" if m["direction"] == "in" else "assistant", "content": m["text"][:600]})
         return history
 
-    def reply(self, text: str) -> str:
+    def reply(self, text: str, on_token=None) -> str:
+        """Chat reply. The message list is ordered for speed: a stable system prompt and the chat history come
+        first so the local model can reuse its cache between turns; per-message context goes last."""
         settings = self.store.get_settings()
         prefs = [m["content"] for m in self.store.list_memories(kind="preference", limit=15)]
-        sys = build_system_prompt(settings, prefs, detect_cues(text)) + (
-            "\n\nYou're chatting with the user on their phone (Telegram). The MEMORY CONTEXT below is what you "
-            "remember: their goals, habits, past chats and recorded conversations. Use it naturally; cite conversation "
-            "numbers like (conv #12) only when you rely on a recorded conversation. Never make up memories. You can't "
-            "take actions yourself; if they want something saved or changed, mention the command (/remember, /goals, "
-            "/memory, /forget <id>, /personality).")
-        history = self._history()
-        if history and history[-1]["role"] == "user" and history[-1]["content"] == text[:1500]:
+        sys = build_system_prompt(settings, prefs) + (
+            "\n\nYou're chatting with the user on their phone (Telegram). Before their latest message you get a "
+            "MEMORY CONTEXT: their goals, habits, past chats and recorded conversations. Use it naturally; cite "
+            "conversation numbers like (conv #12) only when you rely on a recorded conversation. Never make up "
+            "memories. You can't take actions yourself; if they want something saved or changed, mention the command "
+            "(/remember, /goals, /memory, /forget <id>, /personality).")
+        history = self._history(12)
+        if history and history[-1]["role"] == "user" and history[-1]["content"] == text[:600]:
             history = history[:-1]
         now = datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
-        ctx = wrap_untrusted("MEMORY CONTEXT", self._context(text), 12000)
-        msgs = [{"role": "system", "content": f"{sys}\nCurrent local time: {now}\n\n{ctx}"}] + history + [
-            {"role": "user", "content": text}]
+        turn = f"Current local time: {now}\n" + wrap_untrusted("MEMORY CONTEXT", self._context(text), 5000)
+        note = cue_note(detect_cues(text))
+        if note:
+            turn += "\n" + note
+        msgs = ([{"role": "system", "content": sys}] + history +
+                [{"role": "system", "content": turn}, {"role": "user", "content": text}])
+        if on_token is not None:
+            return self.llm.chat(msgs, temperature=0.75, on_token=on_token, max_tokens=400).strip()
         return self.llm.chat(msgs, temperature=0.75).strip()
 
     def reflect(self) -> str:

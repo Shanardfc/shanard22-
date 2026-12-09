@@ -14,6 +14,7 @@ import logging
 import re
 import secrets
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -92,6 +93,82 @@ class TelegramAPI:
                 for chunk in r.iter_bytes():
                     fh.write(chunk)
         return dest
+
+
+class Typing:
+    """Shows "typing…" in Telegram until the block finishes (Telegram clears it after ~5 s, so refresh it)."""
+
+    def __init__(self, bot: "TelegramBot"):
+        self.bot = bot
+        self._stop = threading.Event()
+
+    def _loop(self):
+        while not self._stop.is_set():
+            try:
+                self.bot.api.call("sendChatAction", chat_id=self.bot.chat_id, action="typing")
+            except Exception:
+                pass
+            self._stop.wait(4.5)
+
+    def __enter__(self):
+        threading.Thread(target=self._loop, daemon=True, name="tg-typing").start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+
+
+class LiveReply:
+    """Streams a chat reply into Telegram: "typing…" right away, then the text appears and grows as it's generated."""
+
+    FIRST_CHARS = 40      # send the first bubble once there's a phrase to read
+    EDIT_EVERY = 1.5      # seconds between edits (Telegram rate limits edits)
+
+    def __init__(self, bot: "TelegramBot"):
+        self.bot = bot
+        self.text = ""
+        self.message_id: int | None = None
+        self.last_edit = 0.0
+        self.shown = ""
+        self.typing = Typing(bot).__enter__()
+
+    def feed(self, piece: str) -> None:
+        self.text += piece
+        now = time.monotonic()
+        try:
+            if self.message_id is None:
+                if len(self.text.strip()) >= self.FIRST_CHARS and len(self.text) < MAX_LEN:
+                    res = self.bot.api.call("sendMessage", chat_id=self.bot.chat_id, text=self.text.strip() + " …",
+                                            disable_web_page_preview=True)
+                    self.message_id = res.get("message_id") if isinstance(res, dict) else None
+                    self.shown, self.last_edit = self.text, now
+                    self.typing.__exit__()
+            elif now - self.last_edit >= self.EDIT_EVERY and self.text != self.shown and len(self.text) < MAX_LEN:
+                self._edit(self.text.strip() + " …")
+                self.shown, self.last_edit = self.text, now
+        except Exception as exc:   # streaming is a nicety; the final send below still delivers the reply
+            log.debug("Live update failed: %s", exc)
+
+    def _edit(self, text: str) -> None:
+        self.bot.api.call("editMessageText", chat_id=self.bot.chat_id, message_id=self.message_id, text=text,
+                          disable_web_page_preview=True)
+
+    def finish(self, final: str) -> None:
+        self.typing.__exit__()
+        final = final.strip() or "…"
+        if self.message_id is None:
+            self.bot.send(final)
+            return
+        parts = split_text(final)
+        try:
+            self._edit(parts[0])
+            for part in parts[1:]:
+                self.bot.api.call("sendMessage", chat_id=self.bot.chat_id, text=part, disable_web_page_preview=True)
+            self.bot.store.add_message("out", final)
+            self.bot.store.set_device("telegram", "connected", "Last message sent OK")
+        except Exception as exc:
+            log.warning("Final edit failed (%s); sending as a new message", exc)
+            self.bot.send(final)
 
 
 class TelegramBot:
@@ -239,7 +316,7 @@ class TelegramBot:
         return "Glad it helped!"
 
     # ------------------------------------------------------------ companion
-    def _chat(self, text: str) -> str:
+    def _chat(self, text: str) -> str | None:
         changes = comp.parse_feedback(text)
         if changes:
             return self._apply_style_feedback(changes)
@@ -247,13 +324,15 @@ class TelegramBot:
         for kind, content in comp.capture_memories(text):
             mid = self.store.add_memory(kind, content, details="auto-saved from chat")
             saved.append(f"{kind} #{mid}")
+        live = LiveReply(self)
         try:
-            reply = self.assistant.reply(text)
+            reply = self.assistant.reply(text, on_token=live.feed)
         except LLMError as exc:
             reply = f"My local AI isn't reachable right now ({exc}). Is Ollama running on your PC?"
         if saved:
             reply += f"\n\n📝 Noted ({', '.join(saved)}). /memory to see it, /forget <id> to undo."
-        return reply
+        live.finish(reply)
+        return None   # already delivered
 
     def _apply_style_feedback(self, changes: list) -> str:
         s, said = self.store, []
@@ -398,7 +477,8 @@ class TelegramBot:
             return self._birth(arg)
         if cmd == "/reflect":
             try:
-                return self.assistant.reflect()
+                with Typing(self):
+                    return self.assistant.reflect()
             except LLMError as exc:
                 return f"My local AI isn't reachable right now ({exc})."
         if cmd in ("/start", "/help"):

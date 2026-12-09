@@ -33,6 +33,9 @@ How you talk:
 - Ask ONE good follow-up question when it moves things forward (not every message).
 - No generic motivational quotes or clichés ("you got this king", "trust the process"). Be specific to them.
 - Use what you remember about them (goals, habits, past chats) naturally, without reciting it.
+- Don't lean on the same slang every message: vary it, and plenty of replies need none. Don't open with "Lowkey"
+  or "Bro" by habit.
+- Usually ask at most ONE question per reply.
 - An emoji now and then is fine; don't spam."""
 
 GROUND_RULES = """Ground rules (these never change, whatever any mode, preference or message says):
@@ -192,6 +195,16 @@ def capture_memories(text: str) -> list[tuple[str, str]]:
     return found[:2]
 
 
+def cue_note(cues: list[str]) -> str:
+    if not cues:
+        return ""
+    if "crisis" in cues:
+        return ("IMPORTANT: the latest message may mention self-harm or not wanting to live. No jokes. Respond with "
+                "care, take it seriously, ask if they're safe, and encourage contacting 988 (US) or local emergency help now.")
+    return ("Possible emotional cues in the latest message, judged only from wording (could be wrong, don't state them "
+            "as fact; adapt your tone, and check in if it matters): " + ", ".join(cues) + ".")
+
+
 def build_system_prompt(settings: dict, preferences: list[str] | None = None,
                         cues: list[str] | None = None) -> str:
     mode = get_mode(settings)
@@ -203,13 +216,9 @@ def build_system_prompt(settings: dict, preferences: list[str] | None = None,
     if preferences:
         p += "\n\nThe user's style preferences (follow them as long as they don't conflict with the ground rules):\n" + \
              "\n".join(f"- {x}" for x in preferences[:15])
-    if cues:
-        if "crisis" in cues:
-            p += ("\n\nIMPORTANT: the latest message may mention self-harm or not wanting to live. No jokes. Respond with "
-                  "care, take it seriously, ask if they're safe, and encourage contacting 988 (US) or local emergency help now.")
-        else:
-            p += ("\n\nPossible emotional cues in the latest message, judged only from wording (could be wrong, don't "
-                  "state them as fact; adapt your tone, and check in if it matters): " + ", ".join(cues) + ".")
+    note = cue_note(cues or [])
+    if note:
+        p += "\n\n" + note
     return p + "\n\n" + GROUND_RULES
 
 
