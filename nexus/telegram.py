@@ -51,6 +51,7 @@ You and your growth:
 Your recorded conversations:
 /today, /recent, /instructions, /tasks, /search <words>, /done <id>
 /live – heads-ups while you're still talking (Bee)
+/checkins – how often I text you first (/checkins off, /checkins 5, /checkins morning 8:30)
 /quiet, /brief, /pause, /resume, /status, /privacy
 Send a voice note, audio or transcript file to analyse it."""
 
@@ -530,6 +531,27 @@ class TelegramBot:
             if cmd == "/done":
                 return f"Marked #{mid} done ✅" if s.update_memory(mid, status="done") else f"No item #{mid}."
             return f"Deleted #{mid} permanently." if s.delete_memory(mid) else f"No item #{mid}."
+        if cmd == "/checkins":
+            a = arg.lower()
+            if a in ("off", "stop", "0"):
+                s.set_setting("checkins_enabled", "0")
+                return "Check-ins off. I'll only text when something in your conversations matters. /checkins on to undo."
+            if a.isdigit() and 1 <= int(a) <= 10:
+                s.set_setting("checkins_per_day", a)
+                s.set_setting("checkins_enabled", "1")
+                return f"Got it, up to {a} check-ins a day."
+            m = re.match(r"^morning (\d{1,2}):(\d{2})$", a)
+            if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+                s.set_setting("checkin_morning", f"{int(m.group(1)):02d}:{m.group(2)}")
+                return f"Morning check-in moved to {int(m.group(1)):02d}:{m.group(2)}."
+            if a in ("on", "start", "1"):
+                s.set_setting("checkins_enabled", "1")
+            st = s.get_settings()
+            state = "on" if st.get("checkins_enabled", "1") == "1" else "off"
+            return (f"Check-ins are {state}: morning at {st.get('checkin_morning', '09:00')}, then I text you when "
+                    f"you've been quiet {st.get('checkin_gap_hours', '4')}h+, max {st.get('checkins_per_day', '3')}/day, "
+                    "never in quiet hours, never double-texting.\n"
+                    "/checkins off · /checkins on · /checkins 5 (per day) · /checkins morning 8:30")
         if cmd == "/live":
             on = s.get_setting("live_mode") == "1"
             s.set_setting("live_mode", "0" if on else "1")

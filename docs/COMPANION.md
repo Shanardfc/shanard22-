@@ -78,3 +78,18 @@ Memory is SQLite on your PC and persists across restarts.
 ## Emotional cues
 
 Simple wording patterns flag possible cues: frustration, excitement, sadness, uncertainty, overthinking, humour, confidence and crisis. They are passed to the model as "possible, could be wrong", so it adapts its tone without claiming to know how you feel.
+
+## Nexus texts first (check-ins)
+
+`nexus/checkins.py` runs every 30 s from the scheduler. Python decides when a check-in goes out; the model only writes the text.
+
+- **Morning:** one check-in at `checkin_morning` (default 09:00). It covers anything due soon and a goal nudge, then asks about your day.
+- **Follow-ups:** after `checkin_gap_hours` (default 4) without any chat, one message that follows up on something real: a thing you mentioned, a conversation Bee just recorded, or a goal or habit.
+
+Limits:
+
+- At most `checkins_per_day` (default 3).
+- Never during quiet hours or in the hour before them.
+- **No double-texting:** once a check-in is unanswered, no new one goes out until you reply.
+
+Telegram commands: `/checkins`, `/checkins off`, `/checkins on`, `/checkins 5`, `/checkins morning 8:30`.

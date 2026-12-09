@@ -17,6 +17,7 @@ from .config import Config
 from .crypto import Cipher
 from .db import Store
 from .integrations.bee import BeeClient, BeeSync, stream_enabled, stream_loop
+from .checkins import CheckIns
 from .live import LiveCoach
 from .integrations.files import InboxWatcher, read_transcript_file, TEXT_EXTS
 from .llm import LLM, BackgroundLLM, ChatModelWithFallback, ForegroundLLM, Gate, LLMError, OllamaLLM
@@ -45,6 +46,7 @@ class Engine:
                           cfg.ollama_num_gpu), self.llm)
         self.assistant = Assistant(self.store, ForegroundLLM(chat_llm, self.gate))
         self._chat_llm = chat_llm
+        self.checkins = CheckIns(self.store, ForegroundLLM(chat_llm, self.gate), lambda t: self._send(t, None))
         self.transcriber = transcriber or Transcriber(cfg.whisper_model, cfg.whisper_device, cfg.whisper_compute_type,
                                                       cfg.whisper_language, download_root=cfg.home / "models")
         self.bot: TelegramBot | None = None
@@ -217,6 +219,9 @@ class Engine:
             text = self.assistant.daily_summary()
             if text:
                 self.notifier.remind("Your day in review:\n" + text, importance=3)
+        # proactive check-ins (only when Telegram is paired)
+        if self.bot and self.bot.chat_id:
+            self.checkins.tick()
         # retention
         if s.get("last_retention") != today:
             self.store.set_setting("last_retention", today)

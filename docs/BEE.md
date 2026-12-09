@@ -46,3 +46,21 @@ Notes:
 - Did the conversations' transcripts and summaries show up?
 - Optional: try `BEE_USE_STREAM=1` and restart Nexus. After your next Bee conversation, the activity log should show a sync within a minute or two instead of 15.
   - Start the proxy with `bee proxy --idle-timeout 0` (no idle timeout). The default is 120 s, and values above 255 are rejected; with a timeout, the live stream gets cut whenever it's quiet.
+
+## Live mode (`/live`)
+
+Live mode needs `BEE_USE_STREAM=1` and the `bee proxy` running with `--idle-timeout 0`.
+
+**What arrives.** Bee's stream sends a `new-utterance` event for each sentence:
+`{"utterance": {"text", "speaker"}, "conversation_uuid"}`. This shape comes from the official bee-cli source and README.
+
+**How Nexus uses it** (`nexus/live.py`):
+
+1. **Same format as the debrief.** Sentences are kept in memory only and formatted with the same `format_utterances` function used when a finished conversation is imported. Live mode therefore reads the transcript in exactly the same form as the full analysis.
+2. **Checks.** After about 250 new characters, and at most every 45 s, the fast chat model looks at the newest part. It checks for the same categories as the full analysis: instructions, deadlines, your commitments, possible misunderstandings, and tone.
+3. **Grounding.** Every alert must quote the transcript. Alerts whose quote isn't actually in what was said are dropped.
+4. **Limits.** At most `live_max_per_hour` (default 6), 90 s apart, nothing during quiet hours, no repeats.
+5. **Debrief handoff.** Sent alerts are stored in `live_alerts`. The full analysis afterwards is told about them, so it doesn't repeat them and corrects any that were wrong.
+6. **Coverage check.** When Bee's finished transcript is imported, Nexus logs how much of what live mode heard matches it, e.g. "live mode heard 412 words, 97% match…".
+
+**Status:** built and tested against the documented payloads. It still needs confirming against a real conversation on your account, i.e. that `new-utterance` events actually arrive and that the coverage line shows up in the dashboard's activity log.
