@@ -41,13 +41,12 @@ def ms_to_iso(v) -> str | None:
         return str(v)
 
 
-def format_transcript(detail: dict) -> str:
-    """Flatten transcriptions[].utterances[] into 'Speaker: text' lines in spoken order."""
-    utts = []
-    for t in detail.get("transcriptions") or []:
-        for u in (t or {}).get("utterances") or []:
-            if (u or {}).get("text"):
-                utts.append(u)
+def format_utterances(utts: list[dict]) -> str:
+    """'Speaker: text' lines in spoken order, merging consecutive lines from one speaker.
+
+    Shared by the finished-conversation import and the live stream, so live mode sees the transcript
+    in exactly the same form as the full analysis."""
+    utts = [u for u in utts if (u or {}).get("text")]
     utts.sort(key=lambda u: (u.get("spoken_at") or u.get("start") or 0))
     lines, last = [], None
     for u in utts:
@@ -59,6 +58,14 @@ def format_transcript(detail: dict) -> str:
             lines.append(f"{spk}: {txt}")
         last = spk
     return "\n".join(lines)
+
+
+def format_transcript(detail: dict) -> str:
+    """Flatten transcriptions[].utterances[] into 'Speaker: text' lines in spoken order."""
+    utts = []
+    for t in detail.get("transcriptions") or []:
+        utts.extend((t or {}).get("utterances") or [])
+    return format_utterances(utts)
 
 
 class BeeClient:
@@ -183,19 +190,28 @@ def stream_enabled() -> bool:
     return os.environ.get("BEE_USE_STREAM", "0") == "1"
 
 
-def stream_loop(client: BeeClient, on_change, stop: threading.Event) -> None:
-    """Call on_change() when Bee reports a new/updated conversation. Reconnects with backoff."""
+def stream_loop(client: BeeClient, on_change, stop: threading.Event, on_event=None) -> None:
+    """Call on_change() when Bee reports a new/updated conversation, and on_event(event, payload) for every
+    event (used by live mode for new-utterance). Reconnects with backoff."""
     backoff = 5
     while not stop.is_set():
         try:
             for event, data in client.stream_events(stop):
                 backoff = 5
-                if event in {"new-conversation", "update-conversation", "update-conversation-summary"}:
+                try:
+                    payload = json.loads(data) if data else {}
+                except ValueError:
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                if on_event:
                     try:
-                        payload = json.loads(data)
-                    except ValueError:
-                        payload = {}
-                    log.info("Bee stream: %s %s", event, payload.get("id", ""))
+                        on_event(event, payload)
+                    except Exception:
+                        log.exception("Live handler failed for %s", event)
+                if event in {"new-conversation", "update-conversation", "update-conversation-summary"}:
+                    conv = payload.get("conversation") or {}
+                    log.info("Bee stream: %s %s", event, conv.get("id") or payload.get("conversation_id") or "")
                     on_change()
         except Exception as exc:
             log.warning("Bee stream disconnected: %s", exc)

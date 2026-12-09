@@ -175,6 +175,26 @@ class Analyzer:
             parts.append("The user's personal goals: " + "; ".join(goals))
         return "\n".join(parts)
 
+    def _live_context(self, conv: dict) -> str:
+        """Heads-ups already sent while this conversation was happening (live mode)."""
+        if conv.get("source") != "bee" or not conv.get("external_id"):
+            return ""
+        end = conv.get("ended_at")
+        if end:
+            try:
+                end = (datetime.fromisoformat(end) + timedelta(minutes=10)).isoformat(timespec="seconds")
+            except ValueError:
+                pass
+        alerts = [a for a in self.store.live_alerts(bee_id=str(conv["external_id"]), start=conv.get("started_at"),
+                                                    end=end) if a.get("sent")]
+        if not alerts:
+            return ""
+        return ("LIVE HEADS-UPS ALREADY SENT during this conversation (from a partial live transcript):\n" +
+                "\n".join(f"- [{a['kind']}] {a['text']}" for a in alerts) +
+                "\nYou now have the full transcript. Still list every instruction/commitment/deadline in the JSON, but in "
+                "\"message\" don't repeat these as news. If one was wrong or incomplete, correct it clearly "
+                "(\"Correction: ...\").")
+
     # -------------------------------------------------------------- condense
     def _condense(self, transcript: str, sys: str) -> str:
         chunks = [transcript[i:i + CHUNK_CHARS] for i in range(0, len(transcript), CHUNK_CHARS)]
@@ -223,6 +243,9 @@ class Analyzer:
         pc = self._pattern_context()
         if pc:
             ctx.append(pc)
+        live = self._live_context(conv)
+        if live:
+            ctx.append(live)
         if vendor and transcript:
             ctx.append(wrap_untrusted("DEVICE SUMMARY", vendor, 3000))
         flags = injection_flags(transcript)

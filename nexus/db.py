@@ -116,6 +116,16 @@ CREATE TABLE IF NOT EXISTS outbox (
     status TEXT NOT NULL DEFAULT 'pending' -- pending | sent | dropped
 );
 
+CREATE TABLE IF NOT EXISTS live_alerts (
+    id INTEGER PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    conv_key TEXT NOT NULL,             -- Bee conversation uuid from the live stream
+    bee_id TEXT,                        -- Bee numeric conversation id once known
+    kind TEXT,
+    text TEXT,                          -- encrypted
+    sent INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
     content, details, who, content='memories', content_rowid='id'
 );
@@ -461,6 +471,33 @@ class Store:
     def mark_outbox(self, oid: int, status: str) -> None:
         self.x("UPDATE outbox SET status=? WHERE id=?", (status, oid))
 
+    # ---------------------------------------------------------------- live
+    def add_live_alert(self, conv_key: str, bee_id: str | None, kind: str, text: str, sent: bool) -> int:
+        return self.x("INSERT INTO live_alerts(created_at, conv_key, bee_id, kind, text, sent) VALUES (?,?,?,?,?,?)",
+                      (now_iso(), conv_key, bee_id, kind, self.cipher.encrypt(text), int(sent)))
+
+    def link_live_alerts(self, conv_key: str, bee_id: str) -> None:
+        self.x("UPDATE live_alerts SET bee_id=? WHERE conv_key=? AND bee_id IS NULL", (bee_id, conv_key))
+
+    def live_alerts(self, *, conv_key: str | None = None, bee_id: str | None = None,
+                    start: str | None = None, end: str | None = None) -> list[dict]:
+        """Alerts for one conversation: by stream uuid, by Bee id, or (fallback) by time window."""
+        if conv_key:
+            rows = self.q("SELECT * FROM live_alerts WHERE conv_key=? ORDER BY id", (conv_key,))
+        elif bee_id:
+            rows = self.q("SELECT * FROM live_alerts WHERE bee_id=? ORDER BY id", (bee_id,))
+            if not rows and start and end:
+                rows = self.q("SELECT * FROM live_alerts WHERE bee_id IS NULL AND created_at BETWEEN ? AND ? "
+                              "ORDER BY id", (start, end))
+        else:
+            return []
+        for r in rows:
+            r["text"] = self.cipher.decrypt(r["text"])
+        return rows
+
+    def live_sent_count_since(self, since_iso: str) -> int:
+        return self.q("SELECT COUNT(*) n FROM live_alerts WHERE sent=1 AND created_at >= ?", (since_iso,))[0]["n"]
+
     def sent_count_since(self, since_iso: str) -> int:
         return self.q("SELECT COUNT(*) n FROM messages WHERE direction='out' AND channel='telegram' "
                       "AND created_at >= ? AND ref_analysis_id IS NOT NULL", (since_iso,))[0]["n"]
@@ -468,7 +505,8 @@ class Store:
     # ------------------------------------------------------------------ privacy
     def wipe_all(self) -> None:
         with self.conn() as c:
-            for t in ("analyses", "memories", "messages", "feedback", "outbox", "conversations", "events"):
+            for t in ("analyses", "memories", "messages", "feedback", "outbox", "conversations", "events",
+                      "live_alerts"):
                 c.execute(f"DELETE FROM {t}")
         self.vacuum()
 

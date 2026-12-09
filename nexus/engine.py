@@ -17,6 +17,7 @@ from .config import Config
 from .crypto import Cipher
 from .db import Store
 from .integrations.bee import BeeClient, BeeSync, stream_enabled, stream_loop
+from .live import LiveCoach
 from .integrations.files import InboxWatcher, read_transcript_file, TEXT_EXTS
 from .llm import LLM, BackgroundLLM, ChatModelWithFallback, ForegroundLLM, Gate, LLMError, OllamaLLM
 from .notify import Notifier
@@ -43,6 +44,7 @@ class Engine:
                 OllamaLLM(cfg.ollama_url, cfg.ollama_chat_model, cfg.ollama_num_ctx, cfg.ollama_timeout,
                           cfg.ollama_num_gpu), self.llm)
         self.assistant = Assistant(self.store, ForegroundLLM(chat_llm, self.gate))
+        self._chat_llm = chat_llm
         self.transcriber = transcriber or Transcriber(cfg.whisper_model, cfg.whisper_device, cfg.whisper_compute_type,
                                                       cfg.whisper_language, download_root=cfg.home / "models")
         self.bot: TelegramBot | None = None
@@ -55,9 +57,11 @@ class Engine:
             self.store.set_device("telegram", "not configured", "Set TELEGRAM_BOT_TOKEN in .env")
         self.notifier = Notifier(self.store, self._send, lambda: bool(self.bot and self.bot.chat_id))
         self.bee: BeeSync | None = None
+        self.live: LiveCoach | None = None
         bee_on = os.environ.get("BEE_ENABLED", "0") == "1" or bee_client is not None
         if bee_on:
             self.bee = BeeSync(self.store, bee_client or BeeClient(cfg.bee_api_base, cfg.bee_api_key))
+            self.live = LiveCoach(self.store, ForegroundLLM(self._chat_llm, self.gate), lambda t: self._send(t, None))
         else:
             self.store.set_device("bee", "not configured", "Set BEE_ENABLED=1 and run `bee proxy` (see docs/BEE.md)")
         self.store.set_device("plaud", "import folder", f"Drop exports into {cfg.inbox_dir / 'plaud'}")
@@ -186,7 +190,10 @@ class Engine:
         if not self.bee:
             return
         try:
-            self.bee.sync()
+            for cid in self.bee.sync():
+                conv = self.store.get_conversation(cid) if self.live else None
+                if conv and conv.get("external_id"):
+                    self.live.coverage(conv["external_id"], conv.get("transcript") or "")
             if self.store.get_setting("bee_sync_todos") == "1":
                 self.bee.sync_todos()
             self._wake_worker.set()
@@ -245,9 +252,14 @@ class Engine:
             self._loop("bee", self._bee_tick, self.cfg.bee_poll_minutes * 60, self._wake_bee)
             if stream_enabled():
                 t = threading.Thread(target=stream_loop, args=(self.bee.client, self._wake_bee.set, self._stop),
+                                     kwargs={"on_event": self.live.on_event if self.live else None},
                                      name="bee-stream", daemon=True)
                 self.threads.append(t)
                 t.start()
+                if self.live:
+                    t = threading.Thread(target=self.live.run, args=(self._stop,), name="bee-live", daemon=True)
+                    self.threads.append(t)
+                    t.start()
         if self.bot:
             t = threading.Thread(target=self.bot.run, args=(self._stop,), name="telegram", daemon=True)
             self.threads.append(t)

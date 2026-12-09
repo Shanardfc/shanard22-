@@ -206,6 +206,8 @@ const SETTINGS = [
   ["quiet_start", "Quiet hours start", "time"],
   ["quiet_end", "Quiet hours end", "time"],
   ["detail_level", "Detail on Telegram", ["full:Full (content in messages)", "brief:Brief (content stays on PC)"]],
+  ["live_mode", "Live heads-ups during Bee conversations", ["0:Off", "1:On"]],
+  ["live_max_per_hour", "Max live heads-ups per hour", "number"],
   ["daily_summary_enabled", "Daily summary", ["1:On", "0:Off"]],
   ["daily_summary_time", "Daily summary time", "time"],
   ["reminders_enabled", "Deadline reminders", ["1:On", "0:Off"]],

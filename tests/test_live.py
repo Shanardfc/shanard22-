@@ -1,0 +1,166 @@
+"""Live mode: Bee new-utterance events -> grounded heads-ups -> full analysis knows what was sent."""
+import json
+
+from nexus.integrations.bee import format_transcript, format_utterances
+from nexus.live import LiveCoach, quote_found
+
+from conftest import FakeLLM, FakeTelegramAPI
+
+UTTS = [
+    ("Bryston", "Hey, what did you need from me?"),
+    ("Unknown", "I need the inventory report on my desk by Friday at 5, no excuses this time."),
+    ("Bryston", "Bro that's not my job, why are you always on me about this stuff."),
+    ("Unknown", "Because you said last week you'd handle it. Also call the supplier about the late pallets."),
+    ("Bryston", "Fine, I'll get it done by Thursday then."),
+]
+
+
+class LiveLLM:
+    """Answers live checks with whatever alerts the test sets."""
+    model = "fake-live"
+
+    def __init__(self, alerts):
+        self.alerts = alerts
+        self.calls = []
+
+    def chat(self, messages, *, json_mode=False, temperature=0.4, **kw):
+        self.calls.append(messages)
+        return json.dumps({"alerts": self.alerts})
+
+
+def _feed(coach, utts=UTTS, key="uuid-1"):
+    for spk, text in utts:
+        coach.on_event("new-utterance", {"utterance": {"speaker": spk, "text": text}, "conversation_uuid": key})
+
+
+def _coach(engine, alerts):
+    engine.store.set_setting("live_mode", "1")
+    engine.store.set_setting("user_name", "Bryston")
+    sent = []
+    coach = LiveCoach(engine.store, LiveLLM(alerts), lambda t: sent.append(t) or True)
+    coach.MIN_GAP = 0
+    return coach, sent
+
+
+GOOD = [
+    {"kind": "deadline", "quote": "inventory report on my desk by Friday at 5",
+     "text": "Inventory report is due Friday 5pm - lock that in."},
+    {"kind": "tone", "quote": "why are you always on me about this stuff",
+     "text": "That came off defensive. Try: 'Got it, I'll handle it.'"},
+    {"kind": "commitment", "quote": "I'll get it done by Thursday",
+     "text": "You just promised Thursday, a day early. Sure you want that?"},
+]
+
+
+def test_live_transcript_is_formatted_exactly_like_the_final_import(engine):
+    coach, _ = _coach(engine, [])
+    _feed(coach)
+    live = coach.convs["uuid-1"].transcript()
+    final = format_transcript({"transcriptions": [{"utterances": [
+        {"speaker": s, "text": t, "spoken_at": i} for i, (s, t) in enumerate(UTTS)]}]})
+    assert live == final
+    assert format_utterances([]) == ""
+
+
+def test_live_alerts_are_sent_grounded_and_deduped(engine):
+    coach, sent = _coach(engine, GOOD)
+    _feed(coach)
+    assert coach.tick() == 3
+    assert sent[0].startswith("⚡ Live ⏰") and "Friday 5pm" in sent[0]
+    prompt = coach.llm.calls[-1][-1]["content"]
+    assert "inventory report" in prompt and "instruction" in prompt and "misunderstanding" in prompt
+    # same alerts again on the next check -> nothing new is sent
+    _feed(coach, [("Unknown", "And remember the supplier call, it's important, they close at four today.")] * 3)
+    n = len(coach.llm.calls)
+    assert coach.tick(force=True) == 0 and len(coach.llm.calls) == n + 1   # it did check, but found nothing new
+    _feed(coach)                                    # same things said again -> quotes match, but already sent
+    assert coach.tick(force=True) == 0 and len(sent) == 3
+    stored = engine.store.live_alerts(conv_key="uuid-1")
+    assert len(stored) == 3 and all(a["sent"] for a in stored)
+
+
+def test_alert_with_quote_not_in_transcript_is_dropped(engine):
+    coach, sent = _coach(engine, [{"kind": "instruction", "quote": "wire ten thousand dollars to my account",
+                                   "text": "They want you to wire money."}])
+    _feed(coach)
+    assert coach.tick() == 0 and sent == []
+    assert quote_found("inventory report on my desk by Friday", "I need the inventory report on my desk by Friday at 5")
+    assert not quote_found("wire money", "I need the inventory report")
+
+
+def test_live_mode_off_quiet_hours_and_rate_cap(engine):
+    coach, sent = _coach(engine, GOOD)
+    engine.store.set_setting("live_mode", "0")
+    _feed(coach)
+    assert coach.tick() == 0 and coach.llm.calls == []        # off: model never runs
+    engine.store.set_setting("live_mode", "1")
+    engine.store.set_setting("quiet_start", "00:00")
+    engine.store.set_setting("quiet_end", "23:59")
+    assert coach.tick() == 0 and sent == []                    # quiet hours: recorded, not pinged
+    engine.store.set_setting("quiet_end", "00:00")
+    coach2, sent2 = _coach(engine, [GOOD[0] | {"text": f"alert {i} inventory report Friday"} for i in range(1)])
+    engine.store.set_setting("live_max_per_hour", "0")
+    _feed(coach2, key="uuid-2")
+    assert coach2.tick() == 0 and sent2 == []
+
+
+def test_needs_enough_new_speech_before_checking(engine):
+    coach, _ = _coach(engine, GOOD)
+    _feed(coach, UTTS[:1])
+    assert coach.tick() == 0 and coach.llm.calls == []
+
+
+def test_full_analysis_is_told_about_live_alerts_and_coverage_is_logged(engine):
+    coach, sent = _coach(engine, GOOD)
+    coach.on_event("new-conversation", {"conversation": {"id": 777, "uuid": "uuid-1", "state": "capturing"}})
+    _feed(coach)
+    coach.tick()
+    coach.on_event("update-conversation", {"conversation": {"id": 777, "state": "completed"}})
+    assert coach.convs["uuid-1"].done
+    final = "\n".join(f"{s}: {t}" for s, t in UTTS)
+    cid = engine.store.add_conversation("bee", final, external_id="777", started_at="2000-01-01T00:00:00+00:00",
+                                        ended_at="2100-01-01T00:00:00+00:00")
+    pct = coach.coverage("777", final)
+    assert pct == 100 and "uuid-1" not in coach.convs              # live copy freed after the comparison
+    assert any("live mode heard" in e["message"] for e in engine.store.events())
+    engine.llm = FakeLLM()
+    engine.analyzer.llm = engine.llm
+    engine.process_one()
+    prompt = engine.llm.calls[-1]["messages"][-1]["content"]
+    assert "LIVE HEADS-UPS ALREADY SENT" in prompt and "Inventory report is due Friday 5pm" in prompt
+    assert engine.store.get_conversation(cid)["status"] == "analyzed"
+
+
+def test_stream_loop_passes_utterances_to_live(engine):
+    import threading
+    from nexus.integrations.bee import stream_loop
+
+    class Client:
+        def stream_events(self, stop):
+            yield "connected", "{}"
+            yield "new-utterance", json.dumps({"utterance": {"text": "hi there", "speaker": "speaker_1"},
+                                               "conversation_uuid": "u9"})
+            stop.set()
+
+    got, changes = [], []
+    stop = threading.Event()
+    stream_loop(Client(), lambda: changes.append(1), stop, on_event=lambda e, p: got.append((e, p)))
+    assert ("new-utterance", {"utterance": {"text": "hi there", "speaker": "speaker_1"},
+                              "conversation_uuid": "u9"}) in got
+    assert changes == []
+
+
+def test_live_command_toggles(engine):
+    api = engine.bot.api
+    engine.bot.handle_update({"update_id": 901, "message": {"message_id": 901, "chat": {"id": 42}, "text": "/live"}})
+    assert engine.store.get_setting("live_mode") == "1" and "Live mode on" in api.sent[-1]["text"]
+    engine.bot.handle_update({"update_id": 902, "message": {"message_id": 902, "chat": {"id": 42}, "text": "/live"}})
+    assert engine.store.get_setting("live_mode") == "0"
+
+
+def test_engine_wires_live_coach_when_bee_enabled(cfg, monkeypatch):
+    from nexus.engine import Engine
+    from conftest import FakeTranscriber
+    monkeypatch.setenv("BEE_ENABLED", "1")
+    e = Engine(cfg, llm=FakeLLM(), transcriber=FakeTranscriber(), telegram_api=FakeTelegramAPI(), use_keyring=False)
+    assert e.live is not None

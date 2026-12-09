@@ -50,6 +50,7 @@ You and your growth:
 
 Your recorded conversations:
 /today, /recent, /instructions, /tasks, /search <words>, /done <id>
+/live – heads-ups while you're still talking (Bee)
 /quiet, /brief, /pause, /resume, /status, /privacy
 Send a voice note, audio or transcript file to analyse it."""
 
@@ -529,6 +530,15 @@ class TelegramBot:
             if cmd == "/done":
                 return f"Marked #{mid} done ✅" if s.update_memory(mid, status="done") else f"No item #{mid}."
             return f"Deleted #{mid} permanently." if s.delete_memory(mid) else f"No item #{mid}."
+        if cmd == "/live":
+            on = s.get_setting("live_mode") == "1"
+            s.set_setting("live_mode", "0" if on else "1")
+            if on:
+                return "Live mode off. You'll only get the debrief after each conversation."
+            return ("⚡ Live mode on. While you're talking (with your Bee), I'll ping you only for things that matter "
+                    "right now: an instruction, a deadline, a promise you made, a possible misunderstanding, or a line "
+                    "that landed badly. Max " + (s.get_setting("live_max_per_hour") or "6") + " an hour, none in quiet "
+                    "hours. The full debrief still comes after. /live again to turn it off.")
         if cmd == "/quiet":
             on = s.get_setting("notifications_enabled") == "1"
             s.set_setting("notifications_enabled", "0" if on else "1")
