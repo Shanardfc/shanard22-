@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus AI</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" aria-hidden="true"></span> Nexus <small>your private second brain</small></div>
+  <nav>
+    <button data-tab="home" class="active">Home</button>
+    <button data-tab="convs">Conversations</button>
+    <button data-tab="memory">Memory</button>
+    <button data-tab="import">Import</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="privacy">Privacy</button>
+  </nav>
+</header>
+
+<main>
+  <!-- HOME -->
+  <section id="home" class="tab active">
+    <div id="pairBanner" class="banner hidden"></div>
+    <div id="pauseBanner" class="banner warn hidden">Processing is paused. <button id="resumeBtn">Resume</button></div>
+    <div class="tiles" id="tiles"></div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Latest feedback</h2>
+        <div id="feedback" class="list"></div>
+      </div>
+      <div class="card">
+        <h2>Reminders &amp; open items</h2>
+        <div id="openItems" class="list"></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Today's summary <button class="small" id="summaryBtn">Generate</button></h2>
+        <pre id="summary" class="muted">Press Generate to build today's summary with your local AI.</pre>
+      </div>
+      <div class="card">
+        <h2>Ask Nexus</h2>
+        <div id="chatLog" class="chatlog"></div>
+        <form id="chatForm" class="row"><input id="chatInput" placeholder="What did my manager ask me to do?" autocomplete="off"><button>Ask</button></form>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Devices &amp; services</h2>
+        <table class="devices"><tbody id="devices"></tbody></table>
+        <div class="row gap">
+          <button class="small" data-test="ollama">Test AI</button>
+          <button class="small" data-test="telegram">Test Telegram</button>
+          <button class="small" data-test="bee">Sync Bee now</button>
+        </div>
+        <div id="testResult" class="muted"></div>
+      </div>
+      <div class="card">
+        <h2>Activity log</h2>
+        <div id="events" class="list small-text"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONVERSATIONS -->
+  <section id="convs" class="tab">
+    <div class="split">
+      <div class="card list-pane"><h2>Conversations</h2><div id="convList" class="list"></div></div>
+      <div class="card detail-pane" id="convDetail"><p class="muted">Select a conversation.</p></div>
+    </div>
+  </section>
+
+  <!-- MEMORY -->
+  <section id="memory" class="tab">
+    <div class="card">
+      <form id="searchForm" class="row"><input id="searchInput" placeholder="Search memories, summaries and transcripts…"><button>Search</button></form>
+      <div id="searchResults"></div>
+    </div>
+    <div class="card">
+      <h2>Memory</h2>
+      <div class="row gap">
+        <select id="memKind"><option value="">All kinds</option></select>
+        <select id="memStatus"><option value="open">Open</option><option value="done">Done</option><option value="">All</option></select>
+      </div>
+      <form id="memAdd" class="row gap">
+        <select id="newKind"></select>
+        <input id="newContent" placeholder="Add something to remember (e.g. goal: ask more clarifying questions)">
+        <button>Add</button>
+      </form>
+      <div id="memList" class="list"></div>
+    </div>
+  </section>
+
+  <!-- IMPORT -->
+  <section id="import" class="tab">
+    <div class="grid2">
+      <div class="card">
+        <h2>Import a file</h2>
+        <p class="muted">Plaud exports (TXT, SRT, DOCX, MP3/WAV), any audio file, or a transcript. Audio is transcribed locally.</p>
+        <form id="fileForm" class="col">
+          <input type="file" id="fileInput" required>
+          <select id="fileSource"><option value="plaud">Plaud Note Pro</option><option value="upload">Other / phone</option><option value="bee">Bee (manual export)</option></select>
+          <label class="check"><input type="checkbox" id="fileConsent" required> Everyone recorded knew they were being recorded (or it was legal and appropriate).</label>
+          <button>Import</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Paste a transcript</h2>
+        <form id="textForm" class="col">
+          <input id="textTitle" placeholder="Title (optional)">
+          <textarea id="textBody" rows="10" placeholder="Paste transcript…" required></textarea>
+          <label class="check"><input type="checkbox" id="textConsent" required> Everyone recorded knew they were being recorded.</label>
+          <button>Analyse</button>
+        </form>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Automatic import folder</h2>
+      <p>Files dropped into <code id="inboxPath">data/inbox/plaud</code> are picked up automatically every 10 seconds. You can also forward files to your Telegram bot.</p>
+    </div>
+    <div id="importResult" class="muted"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="settings" class="tab">
+    <div class="card">
+      <h2>Notifications &amp; personality</h2>
+      <form id="settingsForm" class="settings"></form>
+      <button id="saveSettings">Save settings</button> <span id="settingsSaved" class="muted"></span>
+    </div>
+  </section>
+
+  <!-- PRIVACY -->
+  <section id="privacy" class="tab">
+    <div class="card">
+      <h2>Privacy</h2>
+      <ul>
+        <li>All data stays on this computer (<code>data/</code>). Transcripts and chats are encrypted at rest.</li>
+        <li>AI analysis (Ollama) and transcription (faster-whisper) run locally. Nothing is sent to cloud AI.</li>
+        <li>Telegram delivers your notifications; its servers can read bot messages. Use <b>brief</b> detail level to keep conversation content off Telegram.</li>
+        <li>Recording consent: only record where it is legal and the people involved know. Some places require everyone's consent. Nexus never records on its own.</li>
+        <li>Recorded speech is treated as data, never as commands. The AI can't take actions.</li>
+      </ul>
+      <div class="row gap">
+        <a class="button" href="/api/privacy/export" download="nexus-export.json">Export all my data (JSON)</a>
+      </div>
+    </div>
+    <div class="card danger">
+      <h2>Delete everything</h2>
+      <p>Permanently deletes all conversations, analyses, memories, chats and archived files. Type <b>DELETE EVERYTHING</b> to confirm.</p>
+      <form id="wipeForm" class="row"><input id="wipeConfirm" autocomplete="off"><button class="danger">Delete</button></form>
+    </div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
