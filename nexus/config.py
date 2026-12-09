@@ -113,7 +113,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "processing_paused": "0",
     "accept_telegram_uploads": "1",
     "verbosity": "normal",          # short | normal | detailed (learned from feedback)
-    "humor": "light",               # off | light
+    "tone": "friend",               # friend (casual, blunt, funny) | coach (calmer mentor)
+    "humor": "light",               # off | light | playful
     "keep_transcripts_days": "0",
     "keep_audio": "1",              # keep original audio in the archive folder after transcription   # 0 = keep forever; otherwise auto-delete raw transcripts
     "consent_reminder": "1",

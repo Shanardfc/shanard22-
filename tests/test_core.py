@@ -238,3 +238,15 @@ def test_normalize_dedupes_repeated_items():
     i = {"text": "Send report", "from": "Dana", "due": None}
     r = normalize({"instructions": [i, dict(i)], "remember": ["X", "x "]})
     assert len(r["instructions"]) == 1 and len(r["remember"]) == 1
+
+
+def test_friend_tone_is_default_and_switchable():
+    from nexus.analysis import message_rules
+    from nexus.persona import system_prompt
+    friend = system_prompt({"tone": "friend", "humor": "playful"})
+    assert "close friend" in friend and "Be funny" in friend
+    assert "Never claim to know anyone's hidden intentions" in friend
+    assert "Real talk" in message_rules({})
+    coach = system_prompt({"tone": "coach"})
+    assert "mentor" in coach and "close friend" not in coach
+    assert "Real talk" not in message_rules({"tone": "coach"})
