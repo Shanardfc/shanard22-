@@ -54,7 +54,7 @@ Rules:
 - "text" is the heads-up for the user's phone: one short sentence in your voice, max 20 words.
   For tone, say what to say instead. Never claim to know what anyone secretly means.
 - Don't repeat anything in ALREADY SENT.
-Reply with JSON only: {{"alerts": [{{"kind": "instruction|deadline|commitment|misunderstanding|tone",
+Reply with JSON only: {{"alerts": [{{"kind": "instruction|deadline|commitment|misunderstanding|tone|advice",
 "quote": "...", "text": "..."}}]}}"""
 
 
@@ -96,9 +96,10 @@ class _Conv:
 
 
 class LiveCoach:
-    MIN_NEW_CHARS = 60       # check as soon as a new sentence arrives
-    MIN_INTERVAL = 15.0      # seconds between checks of one conversation
-    WINDOW = 2500            # characters of recent transcript the model sees (smaller = faster)
+    MIN_NEW_CHARS = 40       # check as soon as a new sentence arrives
+    MIN_INTERVAL = 5.0       # seconds between checks of one conversation
+    WINDOW = 6000            # max characters of transcript the model sees
+    ANCHOR_STEP = 3000       # the transcript start only moves in big steps, so the model's cache stays valid
     MIN_GAP = 30.0           # seconds between two live pings
     IDLE_DROP = 2 * 3600     # forget a live transcript after 2 h without activity
 
@@ -131,7 +132,7 @@ class LiveCoach:
                 c = self.convs.setdefault(key, _Conv(key))
                 c.utts.append({"speaker": u.get("speaker") or "?", "text": text,
                                "spoken_at": u.get("spoken_at") or u.get("start") or len(c.utts),
-                               "start": u.get("start")})
+                               "start": u.get("start"), "_arrived": time.monotonic()})
                 c.last_activity = time.monotonic()
             self.wake.set()
         elif event == "new-conversation":
@@ -183,23 +184,31 @@ class LiveCoach:
             c.checked_chars, c.last_check = len(full), time.monotonic()
         if len(full) - new_from < 20:
             return 0
-        window_start = max(0, len(full) - self.WINDOW)
-        earlier = full[window_start:new_from] if new_from > window_start else ""
-        new_part = full[max(new_from, window_start):]
+        # Fast path: the fixed instructions plus the transcript from a stable starting point come first and only
+        # ever grow at the end, so the local model re-uses its cache and only reads the newest sentences.
+        anchor = 0
+        while len(full) - anchor > self.WINDOW:
+            anchor += self.ANCHOR_STEP
+        new_part = full[max(new_from, anchor):]
+        with self.lock:
+            newest = max((u.get("_arrived", 0) for u in c.utts), default=time.monotonic())
         already = [a["text"] for a in self.store.live_alerts(conv_key=c.key)]
         settings = self.store.get_settings()
         name = settings.get("user_name") or "the user"
-        user = (LIVE_PROMPT.format(name=name) +
-                ("\n\nALREADY SENT:\n" + "\n".join(f"- {a}" for a in already) if already else "") +
-                ("\n\n" + wrap_untrusted("EARLIER IN THIS CONVERSATION (context only)", earlier, 1500) if earlier else "") +
-                "\n\n" + wrap_untrusted("NEW PART", new_part, 1500))
+        msgs = [{"role": "system", "content": LIVE_SYSTEM + "\n\n" + LIVE_PROMPT.format(name=name)},
+                {"role": "user", "content": wrap_untrusted("CONVERSATION SO FAR", full[anchor:], self.WINDOW + 500)},
+                {"role": "user", "content": wrap_untrusted("NEW PART (check this)", new_part, 2000) +
+                 ("\n\nALREADY SENT:\n" + "\n".join(f"- {a}" for a in already) if already else "") +
+                 "\n\nReply with the JSON now."}]
+        t0 = time.monotonic()
         try:
-            raw = self.llm.chat([{"role": "system", "content": LIVE_SYSTEM},
-                                 {"role": "user", "content": user}], json_mode=True, temperature=0.2, max_tokens=220)
+            raw = self.llm.chat(msgs, json_mode=True, temperature=0.2, max_tokens=160)
             alerts = parse_json(raw).get("alerts") or []
         except LLMError as exc:
             log.warning("Live check skipped: %s", exc)
             return 0
+        took = time.monotonic() - t0
+        log.info("Live check took %.1fs (%d alerts proposed)", took, len(alerts) if isinstance(alerts, list) else 0)
         sent = 0
         for a in alerts if isinstance(alerts, list) else []:
             if not isinstance(a, dict):
@@ -214,6 +223,9 @@ class LiveCoach:
                 continue
             ok = self._deliver(c, kind, text)
             self.store.add_live_alert(c.key, c.bee_id, kind, text, sent=ok)
+            if ok:
+                self.store.log("live", f"Live {kind} heads-up sent {time.monotonic() - newest:.0f}s after the sentence "
+                                       f"reached Nexus (check took {took:.0f}s)")
             already.append(text)
             sent += int(ok)
         return sent

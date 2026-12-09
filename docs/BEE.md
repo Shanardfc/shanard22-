@@ -57,7 +57,7 @@ Live mode needs `BEE_USE_STREAM=1` and the `bee proxy` running with `--idle-time
 **How Nexus uses it** (`nexus/live.py`):
 
 1. **Same format as the debrief.** Sentences are kept in memory only and formatted with the same `format_utterances` function used when a finished conversation is imported. Live mode therefore reads the transcript in exactly the same form as the full analysis.
-2. **Checks.** As soon as a new sentence arrives (at most every 15 s), the fast chat model looks at the newest part, using a short prompt so the check stays quick. It checks for the same categories as the full analysis (instructions, deadlines, your commitments, possible misunderstandings, tone) plus one in-the-moment **advice** tip on what to say or do next.
+2. **Checks.** As soon as a new sentence arrives (at most every 5 s), the fast chat model checks the newest part. The fixed instructions and the transcript (which only grows) come first, so the model reuses its cache and only reads the new sentences. Each check and each ping is timed in the log. It checks for the same categories as the full analysis (instructions, deadlines, your commitments, possible misunderstandings, tone) plus one in-the-moment **advice** tip on what to say or do next.
 3. **Grounding.** Every alert must quote the transcript. Alerts whose quote isn't actually in what was said are dropped.
 4. **Limits.** At most `live_max_per_hour` (default 15), 30 s apart, nothing during quiet hours, no repeats.
 5. **Debrief handoff.** Sent alerts are stored in `live_alerts`. The full analysis afterwards is told about them, so it doesn't repeat them and corrects any that were wrong.

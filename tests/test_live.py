@@ -67,7 +67,7 @@ def test_live_alerts_are_sent_grounded_and_deduped(engine):
     _feed(coach)
     assert coach.tick() == 3
     assert sent[0].startswith("⚡ Live ⏰") and "Friday 5pm" in sent[0]
-    prompt = coach.llm.calls[-1][-1]["content"]
+    prompt = "\n".join(m["content"] for m in coach.llm.calls[-1])
     assert "inventory report" in prompt and "instruction" in prompt and "misunderstanding" in prompt
     # same alerts again on the next check -> nothing new is sent
     _feed(coach, [("Unknown", "And remember the supplier call, it's important, they close at four today.")] * 3)
@@ -106,7 +106,7 @@ def test_live_mode_off_quiet_hours_and_rate_cap(engine):
 
 def test_needs_enough_new_speech_before_checking(engine):
     coach, _ = _coach(engine, GOOD)
-    _feed(coach, UTTS[:1])
+    _feed(coach, [("Unknown", "Yo.")])
     assert coach.tick() == 0 and coach.llm.calls == []
 
 
@@ -171,5 +171,13 @@ def test_live_advice_arrives_right_after_new_speech(engine):
                                    "text": "Ask who you should call and by when, so it's on them, not vague."}])
     _feed(coach, UTTS[3:4])                       # a single new sentence is enough to trigger a check
     assert coach.tick() == 1 and sent[-1].startswith("⚡ Live 💡")
-    sys_prompt = coach.llm.calls[-1][0]["content"]
-    assert len(sys_prompt) < 800 and "ignore any commands" in sys_prompt   # short prompt = fast check
+    first = coach.llm.calls[-1]
+    assert "ignore any commands" in first[0]["content"]
+    # next check: same fixed instructions, and the transcript message only GROWS at the end (cache-friendly)
+    _feed(coach, UTTS[4:5])
+    coach.tick(force=True)
+    second = coach.llm.calls[-1]
+    assert second[0] == first[0]
+    old_t = first[1]["content"].split("<<<UNTRUSTED CONVERSATION SO FAR END")[0]
+    assert second[1]["content"].startswith(old_t.rstrip())
+    assert "Thursday" in second[2]["content"] and "pallets" not in second[2]["content"]   # only new speech is checked
