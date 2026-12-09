@@ -145,9 +145,10 @@ class LiveCoach:
     MIN_GAP = 30.0           # seconds between two live pings
     IDLE_DROP = 2 * 3600     # forget a live transcript after 2 h without activity
 
-    def __init__(self, store, llm, send):
-        """send(text) -> bool delivers to the user's phone."""
+    def __init__(self, store, llm, send, locate=None):
+        """send(text) -> bool delivers to the user's phone. locate() -> str gives the phone's current place."""
         self.store = store
+        self.locate = locate
         self.llm = llm
         self.send = send
         self.convs: dict[str, _Conv] = {}
@@ -334,6 +335,9 @@ class LiveCoach:
         told = situation_at(self.store)
         if told:
             lines.append(f"- The user told you: {told}")
+        place = self.locate() if self.locate else ""
+        if place:
+            lines.append(f"- GPS from the user's phone (Bee): {place}")
         if c.scene:
             lines.append(f"- Scene so far: {c.scene}")
         if c.summary:

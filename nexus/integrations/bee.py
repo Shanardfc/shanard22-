@@ -94,6 +94,11 @@ class BeeClient:
         data = self._get(f"/v1/conversations/{cid}")
         return data.get("conversation", data) if isinstance(data, dict) else data
 
+    def current_location(self) -> dict:
+        """GET /v1/locations/current -> {location: {address, latitude, longitude, created_at, ...}, is_recent,
+        age_ms, recent_threshold_ms, timezone} (shape checked against the real API, Dec 2026)."""
+        return self._get("/v1/locations/current")
+
     def list_todos(self, limit: int = 50) -> dict:
         return self._get("/v1/todos", limit=limit)
 
@@ -154,6 +159,9 @@ class BeeSync:
                 detail = self.client.get_conversation(c["id"])
                 transcript = format_transcript(detail)
                 summary = detail.get("summary") or c.get("summary")
+                place = ((detail.get("primary_location") or c.get("primary_location") or {}).get("address") or "")
+                if place and self.store.get_setting("bee_location", "1") == "1":
+                    summary = f"Recorded at: {place.strip()}" + (f"\n\n{summary}" if summary else "")
                 cid = self.store.add_conversation(
                     "bee", transcript or None, external_id=ext,
                     title=(detail.get("short_summary") or "")[:120] or None,

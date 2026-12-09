@@ -29,6 +29,7 @@ class Assistant:
     def __init__(self, store: Store, llm: LLM):
         self.store = store
         self.llm = llm
+        self.locate = None   # set by the engine when Bee location is available
 
     def _context(self, question: str) -> str:
         found = self.store.search(question, limit=5)
@@ -86,6 +87,9 @@ class Assistant:
             history = history[:-1]
         now = datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")
         here = context_line(situation_at(self.store))
+        place = self.locate() if self.locate else ""
+        if place:
+            here = (here + "\n" if here else "") + f"GPS from the user's phone (Bee), use it only if relevant: {place}"
         turn = f"Current local time: {now}\n" + (here + "\n" if here else "") + wrap_untrusted("MEMORY CONTEXT", self._context(text), 5000)
         note = cue_note(detect_cues(text))
         if note:

@@ -19,6 +19,7 @@ from .db import Store
 from .integrations.bee import BeeClient, BeeSync, stream_enabled, stream_loop
 from .checkins import CheckIns
 from .live import LiveCoach
+from .situation import BeeLocator
 from .integrations.files import InboxWatcher, read_transcript_file, TEXT_EXTS
 from .llm import LLM, BackgroundLLM, ChatModelWithFallback, ForegroundLLM, Gate, LLMError, OllamaLLM
 from .notify import Notifier
@@ -63,7 +64,10 @@ class Engine:
         bee_on = os.environ.get("BEE_ENABLED", "0") == "1" or bee_client is not None
         if bee_on:
             self.bee = BeeSync(self.store, bee_client or BeeClient(cfg.bee_api_base, cfg.bee_api_key))
-            self.live = LiveCoach(self.store, ForegroundLLM(self._chat_llm, self.gate), lambda t: self._send(t, None))
+            self.locator = BeeLocator(self.bee.client, self.store)
+            self.assistant.locate = self.locator.now
+            self.live = LiveCoach(self.store, ForegroundLLM(self._chat_llm, self.gate), lambda t: self._send(t, None),
+                                  locate=self.locator.now)
         else:
             self.store.set_device("bee", "not configured", "Set BEE_ENABLED=1 and run `bee proxy` (see docs/BEE.md)")
         self.store.set_device("plaud", "import folder", f"Drop exports into {cfg.inbox_dir / 'plaud'}")

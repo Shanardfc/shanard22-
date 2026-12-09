@@ -9,8 +9,12 @@ Stored encrypted in the settings table; the last 20 entries are kept. Nothing he
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger(__name__)
 
 KEY = "situation_log"
 KEEP = 20
@@ -80,3 +84,34 @@ def context_line(text: str) -> str:
     if not text:
         return ""
     return (f"WHERE THE USER IS / WHAT THEY'RE DOING (the user told you this; trust it over guesses): {text}")
+
+
+class BeeLocator:
+    """The phone's latest location from Bee (`/v1/locations/current`), cached so live checks stay fast.
+
+    Only used when the setting bee_location is "1"; stays on the PC (Bee -> bee proxy -> Nexus -> local AI)."""
+    TTL = 120.0
+
+    def __init__(self, client, store):
+        self.client, self.store = client, store
+        self._at, self._value = 0.0, ""
+
+    def now(self) -> str:
+        if self.store.get_setting("bee_location", "1") != "1":
+            return ""
+        if time.monotonic() - self._at < self.TTL:
+            return self._value
+        self._at = time.monotonic()
+        try:
+            data = self.client.current_location() or {}
+            loc = data.get("location") or {}
+            addr = re.sub(r"\s+", " ", str(loc.get("address") or "")).strip()[:160]
+            if not addr or data.get("is_recent") is False:
+                self._value = ""
+            else:
+                mins = int((data.get("age_ms") or 0) / 60000)
+                self._value = addr + (f" ({mins} min ago)" if mins >= 2 else "")
+        except Exception as exc:   # proxy down, logged out, ...: just go without it
+            log.info("Bee location unavailable: %s", exc)
+            self._value = ""
+        return self._value

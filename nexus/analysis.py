@@ -254,6 +254,9 @@ class Analyzer:
             "(2026-03-05) if no time was given. Use null if no date was mentioned.",
             "THEMES: " + ", ".join(COACHING_THEMES),
         ]
+        if vendor.startswith("Recorded at:"):
+            ctx.append("WHERE IT HAPPENED (GPS from the user's phone via Bee): " + vendor.splitlines()[0][12:].strip() +
+                       ". Use it to understand the setting (store, work, home, gym...).")
         told = situation_at(self.store, conv_local)
         if told:
             ctx.append(context_line(told) + "\nUse it to understand who's who (e.g. staff vs. you, boss vs. friend) "

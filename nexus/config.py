@@ -121,6 +121,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "keep_audio": "1",              # keep original audio in the archive folder after transcription   # 0 = keep forever; otherwise auto-delete raw transcripts
     "consent_reminder": "1",
     "user_name": "",
+    "bee_location": "1",            # use Bee's phone location (stays on the PC) so Nexus knows where you are
     "live_mode": "0",               # 1 = heads-ups while a Bee conversation is still happening
     "live_max_per_hour": "15",
     "checkins_enabled": "1",        # Nexus texts first (morning + when you've gone quiet)

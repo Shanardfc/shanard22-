@@ -52,7 +52,7 @@ You and your growth:
 Your recorded conversations:
 /today, /recent, /instructions, /tasks, /search <words>, /done <id>
 /live – heads-ups while you're still talking (Bee)
-/here <where + what> – tell me what's going on (e.g. /here at IKEA buying a couch with my girl). /here clear
+/here <where + what> – tell me what's going on (e.g. /here at IKEA buying a couch with my girl). /here clear, /here gps off
 /checkins – how often I text you first (/checkins off, /checkins 5, /checkins morning 8:30)
 /quiet, /brief, /pause, /resume, /status, /privacy
 Send a voice note, audio or transcript file to analyse it."""
@@ -560,6 +560,12 @@ class TelegramBot:
                     "never in quiet hours, never double-texting.\n"
                     "/checkins off · /checkins on · /checkins 5 (per day) · /checkins morning 8:30")
         if cmd == "/here":
+            if arg.strip().lower() in {"gps off", "location off"}:
+                s.set_setting("bee_location", "0")
+                return "📍 Bee location off. I'll only go by what you tell me and the conversation."
+            if arg.strip().lower() in {"gps on", "location on"}:
+                s.set_setting("bee_location", "1")
+                return "📍 Bee location on. I'll use where your phone is (stays on your PC)."
             if arg.strip().lower() in {"clear", "off", "reset", "none"}:
                 sit.clear_situation(s)
                 return "📍 Cleared. I'll go off the conversation itself."
@@ -568,8 +574,10 @@ class TelegramBot:
                 return (f"📍 Got it: {arg.strip()}. Live tips and the debrief will use that for the next "
                         f"{sit.VALID_HOURS}h (or until you send a new /here).")
             cur = sit.situation_at(s)
-            return (f"📍 Right now I've got: {cur}" if cur else "📍 I don't know where you're at right now.") + \
-                "\nTell me with /here <where + what>, e.g. /here at the barbershop, catching up with Mike."
+            gps = self.assistant.locate() if getattr(self.assistant, "locate", None) else ""
+            return ((f"📍 You told me: {cur}" if cur else "📍 You haven't told me what you're up to.") +
+                    (f"\n🛰️ Bee says you're at: {gps}" if gps else "") +
+                    "\nTell me with /here <where + what>, e.g. /here at the barbershop, catching up with Mike.")
         if cmd == "/live":
             on = s.get_setting("live_mode") == "1"
             s.set_setting("live_mode", "0" if on else "1")

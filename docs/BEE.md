@@ -13,7 +13,8 @@ Sources: docs.bee.computer (API, CLI, MCP pages) and the official open-source CL
 | Summaries | ✅ `summary` / `short_summary` on each conversation | Saved as the "device summary" and given to the AI as context |
 | Transcripts | ✅ `GET /v1/conversations/{id}` → `transcriptions[].utterances[]` (speaker, text, timestamps) | Turned into `Speaker: text` lines and analysed |
 | Reminders/todos | ✅ `GET /v1/todos` | Optional: copied into your tasks (setting "Copy Bee todos"). Read-only: Nexus never changes your Bee data. |
-| Facts, daily summaries, locations, journals | ✅ (`/v1/facts`, `/v1/daily`, `/v1/locations/*`, `/v1/journals`) | Not used yet. Locations are deliberately left out for privacy. |
+| Locations | ✅ `GET /v1/locations/current`; `primary_location.address` on each conversation | Used (you approved, Dec 2026): live checks, chat and debriefs know where you are. Stays on your PC. `/here gps off` turns it off. |
+| Facts, daily summaries, journals | ✅ (`/v1/facts`, `/v1/daily`, `/v1/journals`) | Not used yet. |
 | Real-time events | ✅ `GET /v1/stream` (Server-Sent Events: `new-conversation`, `update-conversation`, `new-utterance`, todo events…) | Optional: `BEE_USE_STREAM=1` triggers an early sync. **Experimental.** |
 | Server webhooks | ❌ None. (The CLI can forward stream events with `bee stream --webhook-endpoint`.) | Not needed; Nexus polls or listens to the stream. |
 | Raw audio | ❌ Bee discards audio after processing | Nexus analyses Bee's transcripts instead |
@@ -76,4 +77,6 @@ what's background noise):
   to check and passed to the debrief as a guess.
 - **Bee's own running title/summary** of the conversation, when the stream sends one.
 
-Stored on your PC only, encrypted. Bee's location data (`/v1/locations`) is still **not** used; that needs your OK.
+- **Bee's GPS**: the phone's current place (`/v1/locations/current`, refreshed at most every 2 minutes, ignored when Bee says it's stale) and each finished conversation's `primary_location`.
+
+Stored on your PC only. `/here gps off` stops using Bee location.

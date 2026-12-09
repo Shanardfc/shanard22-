@@ -106,3 +106,69 @@ def test_vague_scene_is_ignored_and_debrief_gets_situation(engine):
     assert "WHERE THE USER IS" in prompt and "at IKEA buying a couch" in prompt
     assert "SCENE worked out during the conversation" in prompt and "talking to staff" in prompt
     assert "Ignore background audio" in prompt
+
+
+class FakeBee:
+    def __init__(self, data=None, fail=False):
+        self.data, self.fail, self.calls = data, fail, 0
+
+    def current_location(self):
+        self.calls += 1
+        if self.fail:
+            raise OSError("proxy down")
+        return self.data
+
+
+REAL_SHAPE = {"age_ms": 200932, "is_recent": True, "recent_threshold_ms": 900000, "timezone": "America/New_York",
+              "location": {"address": "IKEA, 1 Ikea Way, Somewhere", "created_at": 1, "id": 9, "latitude": 1.0,
+                           "longitude": 2.0, "source_device_id": "x", "updated_at": 1}}
+
+
+def test_bee_locator_reads_real_shape_caches_and_respects_off(engine):
+    bee = FakeBee(REAL_SHAPE)
+    loc = sit.BeeLocator(bee, engine.store)
+    assert loc.now() == "IKEA, 1 Ikea Way, Somewhere (3 min ago)"
+    loc.now()
+    assert bee.calls == 1                                   # cached
+    assert sit.BeeLocator(FakeBee({**REAL_SHAPE, "is_recent": False}), engine.store).now() == ""
+    assert sit.BeeLocator(FakeBee(fail=True), engine.store).now() == ""
+    engine.store.set_setting("bee_location", "0")
+    assert sit.BeeLocator(FakeBee(REAL_SHAPE), engine.store).now() == ""
+
+
+def test_live_and_chat_get_bee_gps(engine):
+    loc = sit.BeeLocator(FakeBee(REAL_SHAPE), engine.store)
+    coach = _coach(engine, "")
+    coach.locate = loc.now
+    coach.tick(force=True)
+    assert "GPS from the user's phone (Bee): IKEA, 1 Ikea Way" in coach.llm.calls[-1][-1]["content"]
+    engine.assistant.locate = loc.now
+    engine.bot.handle_update(_msg("what should I get for dinner"))
+    prompt = "\n".join(m["content"] for m in engine.llm.calls[-1]["messages"])
+    assert "IKEA, 1 Ikea Way" in prompt
+    engine.bot.handle_update(_msg("/here"))
+    assert "Bee says you're at: IKEA" in engine.bot.api.sent[-1]["text"]
+    engine.bot.handle_update(_msg("/here gps off"))
+    assert engine.store.get_setting("bee_location") == "0"
+
+
+def test_bee_import_keeps_where_it_happened_for_the_debrief(engine):
+    from nexus.integrations.bee import BeeSync
+
+    class Client:
+        def list_conversations(self, limit=20, cursor=None):
+            return {"conversations": [{"id": 5, "state": "COMPLETED", "start_time": 1700000000000,
+                                       "end_time": 1700000600000, "primary_location": {"address": "Planet Fitness, Main St"}}]}
+
+        def get_conversation(self, cid):
+            return {"id": 5, "summary": "Talked about a membership.", "short_summary": "Gym chat",
+                    "primary_location": {"address": "Planet Fitness, Main St"},
+                    "transcriptions": [{"utterances": [{"speaker": "Bryston", "text": "How much is it a month?",
+                                                        "spoken_at": 1}]}]}
+
+    BeeSync(engine.store, Client()).sync()
+    engine.llm = FakeLLM()
+    engine.analyzer.llm = engine.llm
+    engine.process_one()
+    prompt = engine.llm.calls[-1]["messages"][-1]["content"]
+    assert "WHERE IT HAPPENED (GPS from the user's phone via Bee): Planet Fitness, Main St" in prompt
