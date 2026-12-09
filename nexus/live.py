@@ -74,6 +74,21 @@ def quote_found(quote: str, transcript: str) -> bool:
     return sum(w in tw for w in q) / len(q) >= 0.85
 
 
+_DAYS = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|today|noon|midnight|eod|eow)"
+DEADLINE_RE = re.compile(
+    r"\b(?:by|before|until|till|due|no later than|on|at)\s+(?:the\s+)?(?:next\s+|this\s+)?"
+    r"(?:" + _DAYS + r"|\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?(?=\W|$)|end of (?:the )?(?:day|week|month)|"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2})", re.I)
+COMMIT_RE = re.compile(r"\b(?:i'?ll|i will|i'm gonna|i am going to|i can have|i promise|you'll have it|i got you)\b", re.I)
+
+
+def snippet(text: str, m: re.Match, words: int = 7) -> str:
+    """A short exact excerpt around a regex match."""
+    before = text[:m.start()].split()[-words:]
+    after = text[m.end():].split()[:words]
+    return " ".join(before + [m.group(0)] + after).strip(" ,.;")
+
+
 def similar(a: str, b: str) -> bool:
     wa, wb = set(_words(a)), set(_words(b))
     if not wa or not wb:
@@ -87,6 +102,7 @@ class _Conv:
         self.bee_id: str | None = None
         self.utts: list[dict] = []
         self.checked_chars = 0
+        self.checked_utts = 0
         self.last_check = 0.0
         self.last_activity = time.monotonic()
         self.done = False
@@ -181,7 +197,8 @@ class LiveCoach:
         with self.lock:
             full = c.transcript()
             new_from = c.checked_chars
-            c.checked_chars, c.last_check = len(full), time.monotonic()
+            new_utts = list(c.utts[c.checked_utts:])
+            c.checked_chars, c.checked_utts, c.last_check = len(full), len(c.utts), time.monotonic()
         if len(full) - new_from < 20:
             return 0
         # Fast path: the fixed instructions plus the transcript from a stable starting point come first and only
@@ -209,7 +226,18 @@ class LiveCoach:
             return 0
         took = time.monotonic() - t0
         log.info("Live check took %.1fs (%d alerts proposed)", took, len(alerts) if isinstance(alerts, list) else 0)
-        sent = 0
+        name = (settings.get("user_name") or "").strip().lower()
+        me_names = {"me", "user", "myself"} | ({name} if name else set())
+        is_me = lambda spk: str(spk or "").strip().lower() in me_names  # noqa: E731
+        me_known = any(is_me(u.get("speaker")) for u in c.utts)
+
+        def speaker_of(quote: str):
+            for u in reversed(new_utts):
+                if quote_found(quote, u["text"]):
+                    return u.get("speaker")
+            return None
+
+        proposals = []
         for a in alerts if isinstance(alerts, list) else []:
             if not isinstance(a, dict):
                 continue
@@ -219,18 +247,50 @@ class LiveCoach:
             if kind not in KINDS or not text or not quote_found(quote, new_part):
                 log.info("Live alert dropped (unsupported kind or quote not in transcript)")
                 continue
-            if any(similar(text, b) for b in already):
+            spk = speaker_of(quote)
+            if me_known and spk is not None:
+                # tone and promises are about what the USER said; instructions/deadlines come from the other side
+                if kind in {"tone", "commitment"} and not is_me(spk):
+                    log.info("Live %s dropped: quote was the other person's line", kind)
+                    continue
+                if kind == "instruction" and is_me(spk):
+                    continue
+            proposals.append((kind, text))
+        # Deterministic safety net: never miss an explicit deadline or a promise, even if the small model does.
+        kinds_proposed = {k for k, _ in proposals}
+        for u in new_utts:
+            mine = is_me(u.get("speaker"))
+            if "deadline" not in kinds_proposed and (not me_known or not mine):
+                m = DEADLINE_RE.search(u["text"])
+                if m:
+                    proposals.append(("deadline", f"Deadline just came up: \"{snippet(u['text'], m)}\". Lock it in."))
+                    kinds_proposed.add("deadline")
+            if "commitment" not in kinds_proposed and me_known and mine:
+                m = COMMIT_RE.search(u["text"])
+                if m:
+                    proposals.append(("commitment", f"You just committed: \"{snippet(u['text'], m)}\". "
+                                                    "Make sure that's realistic."))
+                    kinds_proposed.add("commitment")
+        order = {"deadline": 0, "instruction": 1, "commitment": 2, "misunderstanding": 3, "tone": 4, "advice": 5}
+        proposals.sort(key=lambda x: order.get(x[0], 9))
+        fresh = []
+        for kind, text in proposals:
+            if any(similar(text, b) for b in already) or any(similar(text, t) for _, t in fresh):
                 continue
-            ok = self._deliver(c, kind, text)
+            fresh.append((kind, text))
+        if not fresh:
+            return 0
+        ok = self._deliver(c, fresh)
+        for kind, text in fresh:
             self.store.add_live_alert(c.key, c.bee_id, kind, text, sent=ok)
-            if ok:
-                self.store.log("live", f"Live {kind} heads-up sent {time.monotonic() - newest:.0f}s after the sentence "
-                                       f"reached Nexus (check took {took:.0f}s)")
-            already.append(text)
-            sent += int(ok)
-        return sent
+        if ok:
+            self.store.log("live", f"Live heads-up ({', '.join(k for k, _ in fresh)}) sent "
+                                   f"{time.monotonic() - newest:.0f}s after the sentence reached Nexus "
+                                   f"(check took {took:.0f}s)")
+        return len(fresh) if ok else 0
 
-    def _deliver(self, c: _Conv, kind: str, text: str) -> bool:
+    def _deliver(self, c: _Conv, items: list[tuple[str, str]]) -> bool:
+        """One phone message per check, however many things it found."""
         settings = self.store.get_settings()
         if in_quiet_hours(settings):
             return False   # a live ping is useless later; the full analysis will cover it
@@ -241,7 +301,11 @@ class LiveCoach:
         since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
         if self.store.live_sent_count_since(since) >= cap or time.monotonic() - self.last_sent < self.MIN_GAP:
             return False
-        ok = bool(self.send(f"⚡ Live {ICON.get(kind, '')} {text}"))
+        if len(items) == 1:
+            msg = f"⚡ Live {ICON.get(items[0][0], '')} {items[0][1]}"
+        else:
+            msg = "⚡ Live\n" + "\n".join(f"{ICON.get(k, '')} {t}" for k, t in items)
+        ok = bool(self.send(msg))
         if ok:
             self.last_sent = time.monotonic()
         return ok

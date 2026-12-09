@@ -66,7 +66,8 @@ def test_live_alerts_are_sent_grounded_and_deduped(engine):
     coach, sent = _coach(engine, GOOD)
     _feed(coach)
     assert coach.tick() == 3
-    assert sent[0].startswith("⚡ Live ⏰") and "Friday 5pm" in sent[0]
+    assert len(sent) == 1                               # one phone message for everything found in this check
+    assert sent[0].startswith("⚡ Live\n⏰") and "Friday 5pm" in sent[0] and "🗣️" in sent[0] and "🤝" in sent[0]
     prompt = "\n".join(m["content"] for m in coach.llm.calls[-1])
     assert "inventory report" in prompt and "instruction" in prompt and "misunderstanding" in prompt
     # same alerts again on the next check -> nothing new is sent
@@ -74,7 +75,7 @@ def test_live_alerts_are_sent_grounded_and_deduped(engine):
     n = len(coach.llm.calls)
     assert coach.tick(force=True) == 0 and len(coach.llm.calls) == n + 1   # it did check, but found nothing new
     _feed(coach)                                    # same things said again -> quotes match, but already sent
-    assert coach.tick(force=True) == 0 and len(sent) == 3
+    assert coach.tick(force=True) == 0 and len(sent) == 1
     stored = engine.store.live_alerts(conv_key="uuid-1")
     assert len(stored) == 3 and all(a["sent"] for a in stored)
 
@@ -83,7 +84,8 @@ def test_alert_with_quote_not_in_transcript_is_dropped(engine):
     coach, sent = _coach(engine, [{"kind": "instruction", "quote": "wire ten thousand dollars to my account",
                                    "text": "They want you to wire money."}])
     _feed(coach)
-    assert coach.tick() == 0 and sent == []
+    coach.tick()
+    assert not any("wire money" in t for t in sent)        # invented quote never reaches the phone
     assert quote_found("inventory report on my desk by Friday", "I need the inventory report on my desk by Friday at 5")
     assert not quote_found("wire money", "I need the inventory report")
 
@@ -181,3 +183,20 @@ def test_live_advice_arrives_right_after_new_speech(engine):
     old_t = first[1]["content"].split("<<<UNTRUSTED CONVERSATION SO FAR END")[0]
     assert second[1]["content"].startswith(old_t.rstrip())
     assert "Thursday" in second[2]["content"] and "pallets" not in second[2]["content"]   # only new speech is checked
+
+
+def test_safety_net_catches_deadline_and_promise_the_model_missed(engine):
+    coach, sent = _coach(engine, [])                      # model proposes nothing
+    _feed(coach, [("Unknown", "I know, but the numbers didn't match. Can you have it done by Friday at noon?"),
+                  ("Bryston", "Yeah whatever, I'll get it done Thursday.")])
+    assert coach.tick() == 2
+    assert "⏰" in sent[0] and "by Friday" in sent[0]
+    assert "🤝" in sent[0] and "I'll get it done Thursday" in sent[0]
+
+
+def test_tone_tip_on_the_other_persons_line_is_dropped(engine):
+    coach, sent = _coach(engine, [{"kind": "tone", "quote": "use the new sheet, not the old one",
+                                   "text": "Say 'I'll make sure to use the new sheet' instead."}])
+    _feed(coach, [("Bryston", "Okay cool."), ("Unknown", "Great. And use the new sheet, not the old one.")])
+    coach.tick()
+    assert not any("new sheet" in t for t in sent)
