@@ -63,5 +63,13 @@ Write-Host "Chat ID saved. Nexus will only ever talk to this chat." -ForegroundC
 [void](Tg "sendMessage" @{ chat_id = $chat.id; text = "Hey, it's Nexus. If you can read this on your iPhone, notifications are working. Try sending me /help." })
 Write-Host "`nTest message sent - check your iPhone!" -ForegroundColor Green
 Write-Host "Saved to: $EnvFile (ignored by git)."
-Write-Host "Restart Nexus to pick up the change: scripts\windows\start.ps1`n"
+if (Get-ScheduledTask -TaskName "Nexus AI" -ErrorAction SilentlyContinue) {
+    Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*nexus run*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Stop-ScheduledTask -TaskName "Nexus AI" -ErrorAction SilentlyContinue
+    Start-ScheduledTask -TaskName "Nexus AI"
+    Write-Host "Nexus restarted with Telegram enabled. Your advice will now arrive on your iPhone.`n" -ForegroundColor Green
+} else {
+    Write-Host "Restart Nexus to pick up the change: scripts\windows\start.ps1`n"
+}
 $script:Token = $null
