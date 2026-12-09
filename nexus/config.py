@@ -122,7 +122,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "consent_reminder": "1",
     "user_name": "",
     "live_mode": "0",               # 1 = heads-ups while a Bee conversation is still happening
-    "live_max_per_hour": "6",
+    "live_max_per_hour": "15",
     "checkins_enabled": "1",        # Nexus texts first (morning + when you've gone quiet)
     "checkin_morning": "09:00",
     "checkins_per_day": "3",

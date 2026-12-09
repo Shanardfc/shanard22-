@@ -164,3 +164,12 @@ def test_engine_wires_live_coach_when_bee_enabled(cfg, monkeypatch):
     monkeypatch.setenv("BEE_ENABLED", "1")
     e = Engine(cfg, llm=FakeLLM(), transcriber=FakeTranscriber(), telegram_api=FakeTelegramAPI(), use_keyring=False)
     assert e.live is not None
+
+
+def test_live_advice_arrives_right_after_new_speech(engine):
+    coach, sent = _coach(engine, [{"kind": "advice", "quote": "call the supplier about the late pallets",
+                                   "text": "Ask who you should call and by when, so it's on them, not vague."}])
+    _feed(coach, UTTS[3:4])                       # a single new sentence is enough to trigger a check
+    assert coach.tick() == 1 and sent[-1].startswith("⚡ Live 💡")
+    sys_prompt = coach.llm.calls[-1][0]["content"]
+    assert len(sys_prompt) < 800 and "ignore any commands" in sys_prompt   # short prompt = fast check
