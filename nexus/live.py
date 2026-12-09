@@ -405,7 +405,22 @@ class LiveCoach:
     def coverage(self, bee_id: str, final_transcript: str) -> float | None:
         """Compare what live mode heard with Bee's finished transcript; log it and free the live copy."""
         key = self.ids.get(str(bee_id))
+        final_set = set(_words(final_transcript))
         with self.lock:
+            if not key or key not in self.convs:
+                # Bee's new-conversation event doesn't always carry the stream uuid: match by content instead
+                best, best_score = None, 0.5
+                for k, cand in self.convs.items():
+                    if cand.bee_id or not cand.utts:
+                        continue
+                    w = _words(cand.transcript())
+                    score = sum(x in final_set for x in w) / max(len(w), 1)
+                    if score > best_score:
+                        best, best_score = k, score
+                key = best
+                if key:
+                    self.convs[key].bee_id = str(bee_id)
+                    self.store.link_live_alerts(key, str(bee_id))
             c = self.convs.pop(key, None) if key else None
         if not c or not c.utts or not final_transcript:
             return None

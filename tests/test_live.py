@@ -226,3 +226,12 @@ def test_live_status_shows_what_is_being_heard(engine):
     engine.bot.handle_update({"update_id": 9001, "message": {"message_id": 9001, "chat": {"id": 42},
                                                              "text": "/live status"}})
     assert "Hearing a conversation: 5 lines" in engine.bot.api.sent[-1]["text"]
+
+
+def test_coverage_matches_by_content_when_bee_gives_no_uuid(engine):
+    coach, _ = _coach(engine, [])
+    coach.on_event("new-conversation", {"conversation": {"id": 888, "state": "capturing"}})   # no uuid
+    _feed(coach, key="stream-xyz")
+    final = "\n".join(f"{s}: {t}" for s, t in UTTS)
+    assert coach.coverage("888", final) == 100
+    assert any("heard 5 of 5 lines" in e["message"] for e in engine.store.events())
