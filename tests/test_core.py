@@ -250,3 +250,10 @@ def test_friend_tone_is_default_and_switchable():
     coach = system_prompt({"tone": "coach"})
     assert "mentor" in coach and "close friend" not in coach
     assert "Real talk" not in message_rules({"tone": "coach"})
+
+
+def test_message_rules_keep_perspective_and_ignore_background():
+    from nexus.analysis import message_rules
+    for tone in ("friend", "coach"):
+        r = message_rules({"tone": tone})
+        assert "Never write as if you were in the conversation" in r and "Ignore background audio" in r

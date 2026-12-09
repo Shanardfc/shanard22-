@@ -44,11 +44,11 @@ def _coach(engine, alerts):
 
 GOOD = [
     {"kind": "deadline", "quote": "inventory report on my desk by Friday at 5",
-     "text": "Inventory report is due Friday 5pm - lock that in."},
+     "note": "Inventory report is due Friday 5pm", "say": ""},
     {"kind": "tone", "quote": "why are you always on me about this stuff",
-     "text": "That came off defensive. Try: 'Got it, I'll handle it.'"},
+     "note": "That came off defensive", "say": "Got it, I'll handle it."},
     {"kind": "commitment", "quote": "I'll get it done by Thursday",
-     "text": "You just promised Thursday, a day early. Sure you want that?"},
+     "note": "You just promised Thursday, a day early", "say": ""},
 ]
 
 
@@ -170,7 +170,7 @@ def test_engine_wires_live_coach_when_bee_enabled(cfg, monkeypatch):
 
 def test_live_advice_arrives_right_after_new_speech(engine):
     coach, sent = _coach(engine, [{"kind": "advice", "quote": "call the supplier about the late pallets",
-                                   "text": "Ask who you should call and by when, so it's on them, not vague."}])
+                                   "note": "Pin down who and when", "say": "Which supplier contact, and by when?"}])
     _feed(coach, UTTS[3:4])                       # a single new sentence is enough to trigger a check
     assert coach.tick() == 1 and sent[-1].startswith("⚡ Live 💡")
     first = coach.llm.calls[-1]
@@ -200,3 +200,15 @@ def test_tone_tip_on_the_other_persons_line_is_dropped(engine):
     _feed(coach, [("Bryston", "Okay cool."), ("Unknown", "Great. And use the new sheet, not the old one.")])
     coach.tick()
     assert not any("new sheet" in t for t in sent)
+
+
+def test_pings_are_concrete_not_vague():
+    from nexus.live import compose_alert
+    # tone without a concrete better line is not worth a ping
+    assert compose_alert("tone", "it sounds a bit abrupt", "", "this is a waste of my time") == ""
+    t = compose_alert("tone", "I'm concerned", "Got it, I'll redo them today.", "this is a waste of my time")
+    assert t == 'You said "this is a waste of my time" - that can land wrong. Try: "Got it, I\'ll redo them today."'
+    q = compose_alert("misunderstanding", "Not clear which numbers", "Do you mean the item numbers or the counts?",
+                      "the 50 ones")
+    assert q.startswith("Not clear which numbers. Ask/say:")
+    assert compose_alert("deadline", "I think you might want to note", "", "by Friday at noon") == 'Deadline: "by Friday at noon"'

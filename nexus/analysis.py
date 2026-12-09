@@ -48,6 +48,11 @@ MESSAGE_RULES = """Style rules for "message":
 - When suggesting a misunderstanding, say "you may have..." and give the alternative interpretation — never assert what someone secretly meant.
 - Include one concrete, kind but honest coaching point if there is one. Praise specific things when deserved, not by default.
 - The first sentence must make sense on its own (it may be read aloud through headphones).
+- Talk TO the user as "you". Never write as if you were in the conversation ("the order I placed"): say "you said",
+  "the other person said" or use names. Copy nothing in first person from the transcript.
+- Ignore background audio: store/PA announcements, ads, TV/radio, strangers nearby. Never pass on promotions or
+  sign-up offers as advice.
+- Only coach on a line if you can say concretely why it's a problem and what to say instead. If not, skip it.
 - Plain text with simple "-" bullets. No markdown headers, no emojis spam (one is fine)."""
 
 FRIEND_MESSAGE_RULES = """Style rules for "message" (the user wants a FRIEND, not a report):
@@ -60,6 +65,11 @@ FRIEND_MESSAGE_RULES = """Style rules for "message" (the user wants a FRIEND, no
 - Add a joke or funny observation when the conversation allows it; skip it if things were serious.
 - Only criticise the user's OWN words, never invent quotes. If the transcript is unclear, say so.
 - The first sentence must make sense on its own (it may be read aloud through headphones).
+- Talk TO the user as "you". Never write as if you were in the conversation ("the order I placed"): say "you said",
+  "the other person said" or use names. Copy nothing in first person from the transcript.
+- Ignore background audio: store/PA announcements, ads, TV/radio, strangers nearby. Never pass on promotions or
+  sign-up offers as advice.
+- Only coach on a line if you can say concretely why it's a problem and what to say instead. If not, skip it.
 - Plain text with simple "-" bullets. No markdown headers; one or two emojis max."""
 
 
@@ -202,7 +212,8 @@ class Analyzer:
         for n, chunk in enumerate(chunks, 1):
             msg = ("Condense this part of a longer recorded conversation into detailed notes. Keep every "
                    "instruction, commitment, deadline, name, number and decision, with short verbatim quotes for "
-                   "anything important, and note moments where people seemed to talk past each other. Quote the "
+                   "anything important, and note moments where people seemed to talk past each other. Mark store/PA announcements, "
+                   "ads, TV and strangers as BACKGROUND. Quote the "
                    "user's own most awkward or rude line and their best moment word for word, so feedback can cite them. "
                    f"Part {n} of {len(chunks)}.\n\n" + wrap_untrusted("TRANSCRIPT PART", chunk))
             notes.append(self.llm.chat([{"role": "system", "content": sys},
