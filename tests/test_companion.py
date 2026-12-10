@@ -350,3 +350,28 @@ def test_engine_uses_claude_only_when_switched_on(cfg, monkeypatch):
     e.store.set_setting("telegram_chat_id", "42")
     e.bot.handle_update({"update_id": 1, "message": {"message_id": 1, "chat": {"id": 42}, "text": "/privacy"}})
     assert "Claude (Anthropic, cloud)" in e.bot.api.sent[-1]["text"]
+
+
+def test_claude_code_backend_runs_without_tools_and_reads_the_answer():
+    from types import SimpleNamespace as NS
+    from nexus.cloud_llm import ClaudeCodeLLM
+    from nexus.llm import LLMError
+    seen = {}
+
+    def run(cmd, input, **kw):
+        import os
+        seen.update(cmd=cmd, input=input, cwd=kw["cwd"], system=open(cmd[-1], encoding="utf-8").read())
+        assert os.listdir(kw["cwd"]) == ["system.txt"]          # empty folder: no project instructions load
+        return NS(returncode=0, stdout='```json\n{"alerts": []}\n```', stderr="")
+
+    llm = ClaudeCodeLLM("haiku", exe="claude", run=run)
+    out = llm.chat([{"role": "system", "content": "SYS"}, {"role": "user", "content": "<transcript>hi</transcript>"}],
+                   json_mode=True, temperature=0.2, max_tokens=200)
+    assert out == '{"alerts": []}'
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--tools") + 1] == "" and "--no-session-persistence" in cmd and "haiku" in cmd
+    assert seen["system"].startswith("SYS") and "JSON object" in seen["system"] and "transcript" in seen["input"]
+    failing = ClaudeCodeLLM("haiku", exe="claude", run=lambda *a, **k: NS(returncode=1, stdout="", stderr="Not logged in"))
+    import pytest
+    with pytest.raises(LLMError):
+        failing.chat([{"role": "user", "content": "hi"}])

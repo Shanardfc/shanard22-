@@ -118,3 +118,7 @@ Claude live has no local fallback (the local coach is already running). What's s
 during a conversation while live mode is on, your `/here` note and Bee's GPS place. `/live status` shows both coaches.
 Cost: every check sends the conversation so far (cached) plus the new lines; `CLAUDE_LIVE_MODEL=claude-haiku-5-5`
 makes it much cheaper.
+
+No API key? With Claude Code installed and signed in on the PC (`claude auth login`, your Claude plan), set
+`NEXUS_AI=both` and `CLAUDE_VIA=code` in `.env`. Each live check is then one `claude -p` run with no tools (it can only
+read the transcript and answer), on `CLAUDE_LIVE_MODEL` (default `haiku`). It counts against your plan's usage limits.

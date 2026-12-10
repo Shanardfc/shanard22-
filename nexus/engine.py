@@ -84,8 +84,11 @@ class Engine:
             if cfg.ai == "both":
                 # Claude coaches live too, side by side with the local coach; everything else stays local
                 try:
-                    from .cloud_llm import ClaudeLLM
-                    claude = ClaudeLLM(cfg.claude_live_model or cfg.claude_model, effort="low", fallback=None)
+                    from .cloud_llm import ClaudeCodeLLM, ClaudeLLM
+                    if cfg.claude_via == "code":   # the user's Claude plan via the Claude Code CLI, no API key
+                        claude = ClaudeCodeLLM(cfg.claude_live_model or "haiku")
+                    else:
+                        claude = ClaudeLLM(cfg.claude_live_model or cfg.claude_model, effort="low", fallback=None)
                     self.claude_live = LiveCoach(self.store, claude, lambda t: self._send(t, None),
                                                  locate=self.locator.now, speakers=self.bee.client.live_utterances,
                                                  label="🟠 Claude Live")

@@ -111,3 +111,63 @@ class ClaudeLLM:
             return self.fallback.chat(messages, **kw)
         except TypeError:
             return self.fallback.chat(messages, json_mode=json_mode)
+
+
+class ClaudeCodeLLM:
+    """Claude through the Claude Code CLI signed in to the user's Claude subscription (no API key needed).
+
+    Every call is one `claude -p` run with NO tools: the transcript is untrusted text, so Claude can only read it and
+    answer; it can't run commands, open files or browse. Nothing is saved as a session. The user approved sending
+    live transcripts to Claude and signing Claude Code in to their account (Dec 2026).
+    """
+    streams = False
+
+    def __init__(self, model: str = "haiku", exe: str | None = None, timeout: float = 90.0, run=None):
+        import shutil
+        import os
+        self.model = model
+        self.timeout = timeout
+        self.exe = exe or shutil.which("claude") or os.path.join(os.path.expanduser("~"), ".local", "bin",
+                                                                  "claude.exe" if os.name == "nt" else "claude")
+        self._run = run   # tests inject a fake runner
+
+    def health(self) -> dict:
+        return {"ok": True, "models": [self.model], "model_present": True}
+
+    def command(self, system_file: str) -> list[str]:
+        return [self.exe, "-p", "--model", self.model, "--tools", "", "--no-session-persistence",
+                "--output-format", "text", "--system-prompt-file", system_file]
+
+    def chat(self, messages: list[dict], *, json_mode: bool = False, **_) -> str:
+        import os
+        import subprocess
+        import tempfile
+        system, msgs = split_messages(messages)
+        if json_mode:
+            system += "\n\nReply with ONLY a JSON object: no code fences, no other text."
+        prompt = "\n\n".join(m["content"] if m["role"] == "user" else f"(Your earlier reply: {m['content']})"
+                             for m in msgs)
+        work = tempfile.mkdtemp(prefix="nexus-claude-")   # empty folder: no project files or instructions load
+        sys_file = os.path.join(work, "system.txt")
+        try:
+            with open(sys_file, "w", encoding="utf-8") as f:
+                f.write(system or "You are a helpful assistant.")
+            run = self._run or subprocess.run
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                res = run(self.command(sys_file), input=prompt, capture_output=True, text=True, encoding="utf-8",
+                          timeout=self.timeout, cwd=work, creationflags=flags)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise LLMError(f"Claude Code didn't answer: {exc}") from exc
+        finally:
+            try:
+                os.remove(sys_file)
+                os.rmdir(work)
+            except OSError:
+                pass
+        out = (res.stdout or "").strip()
+        if res.returncode != 0 or not out:
+            raise LLMError(f"Claude Code failed ({res.returncode}): {(res.stderr or out)[:200]}")
+        if json_mode and out.startswith("```"):
+            out = out.strip("`").removeprefix("json").strip()
+        return out

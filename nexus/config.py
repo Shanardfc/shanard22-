@@ -43,6 +43,7 @@ class Config:
     #                                or "both" (all local, plus a second live coach on Claude)
     claude_model: str = "claude-opus-5-5"
     claude_live_model: str = ""    # optional different model for live checks / chat; "" = claude_model
+    claude_via: str = "api"        # "api" (ANTHROPIC_API_KEY) or "code" (Claude Code CLI signed in to a Claude plan)
     # Transcription (faster-whisper, local)
     whisper_model: str = "small"
     whisper_device: str = "auto"  # auto | cuda | cpu
@@ -85,6 +86,7 @@ def load_config(env_file: str | os.PathLike | None = None, **overrides) -> Confi
         ai=(e("NEXUS_AI", "local") or "local").strip().lower(),
         claude_model=e("CLAUDE_MODEL", "claude-opus-5-5") or "claude-opus-5-5",
         claude_live_model=e("CLAUDE_LIVE_MODEL", ""),
+        claude_via=(e("CLAUDE_VIA", "api") or "api").strip().lower(),
         ollama_num_ctx=int(e("OLLAMA_NUM_CTX", "8192")),
         ollama_timeout=float(e("OLLAMA_TIMEOUT", "300")),
         ollama_num_gpu=int(e("OLLAMA_NUM_GPU")) if e("OLLAMA_NUM_GPU") else None,
