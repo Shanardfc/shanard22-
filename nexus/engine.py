@@ -251,6 +251,13 @@ class Engine:
         h = self.llm.health() if hasattr(self.llm, "health") else {"ok": True, "model_present": True}
         if not h["ok"]:
             self.store.set_device("ollama", "error", "Ollama not running: " + h.get("error", "")[:150])
+            if self._restart_ollama():
+                time.sleep(10)
+                h = self.llm.health() if hasattr(self.llm, "health") else h
+                if h["ok"]:
+                    self.store.log("ollama", "Ollama had stopped; Nexus restarted it")
+                    self.store.set_device("ollama", "ready", f"Model {self.llm.model} (restarted automatically)")
+            return h
         elif not h["model_present"]:
             self.store.set_device("ollama", "error", f"Model missing — run: ollama pull {self.llm.model}")
         else:
@@ -263,6 +270,23 @@ class Engine:
                                       (f", chat {chat}" if chat != self.llm.model else ""))
         return h
 
+    def _restart_ollama(self) -> bool:
+        """Windows: if the local AI stopped (closed, crashed), start the Ollama app again. Only for a local URL."""
+        if os.name != "nt" or "127.0.0.1" not in self.cfg.ollama_url and "localhost" not in self.cfg.ollama_url:
+            return False
+        base = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama"
+        for exe, args in ((base / "ollama app.exe", []), (base / "ollama.exe", ["serve"])):
+            if exe.exists():
+                try:
+                    import subprocess
+                    subprocess.Popen([str(exe), *args], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    log.warning("Ollama wasn't running; started %s", exe.name)
+                    return True
+                except OSError as exc:
+                    log.warning("Couldn't start Ollama: %s", exc)
+        return False
+
     def start(self) -> None:
         # reset conversations stuck in 'processing' from a previous crash
         self.store.x("UPDATE conversations SET status='new' WHERE status='processing'")
@@ -273,7 +297,7 @@ class Engine:
         self._loop("worker", self._worker_tick, 60, self._wake_worker)
         self._loop("inbox", self._inbox_tick, 10)
         self._loop("scheduler", self._scheduler_tick, 30)
-        self._loop("ollama-health", self.check_ollama, 300)
+        self._loop("ollama-health", self.check_ollama, 60)
         if self.bee:
             self.bee.test_connection()
             self._loop("bee", self._bee_tick, self.cfg.bee_poll_minutes * 60, self._wake_bee)
