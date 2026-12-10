@@ -219,6 +219,7 @@ class LiveCoach:
         label starts every ping, so two coaches running side by side (local and Claude) can be told apart."""
         self.store = store
         self.label = label
+        self._tag = "Claude Live" if "Claude" in label else "Live"   # tells the two coaches apart in the log
         self.locate = locate
         self.speakers = speakers
         self.llm = llm
@@ -251,11 +252,11 @@ class LiveCoach:
                 c.last_activity = time.monotonic()
                 n = len(c.utts)
             if n == 1:
-                log.info("Live: first line fields from Bee: %s", ", ".join(sorted(map(str, u.keys())))[:200])
+                log.info(self._tag + ": first line fields from Bee: %s", ", ".join(sorted(map(str, u.keys())))[:200])
             if n == 1 or n % 25 == 0:
                 with self.lock:
                     spk = sorted({str(x.get("speaker")) for x in c.utts})
-                log.info("Live: heard %d lines so far in this conversation (speaker labels: %s)", n,
+                log.info(self._tag + ": heard %d lines so far in this conversation (speaker labels: %s)", n,
                          ", ".join(spk)[:120])
             self.wake.set()
         elif event == "new-conversation":
@@ -293,7 +294,7 @@ class LiveCoach:
             try:
                 self.tick()
             except Exception:
-                log.exception("Live check failed")
+                log.exception(self._tag + " check failed")
 
     def tick(self, force: bool = False) -> int:
         """Check conversations with enough new speech. Returns the number of alerts sent."""
@@ -320,7 +321,7 @@ class LiveCoach:
         try:
             known = self.speakers(c.bee_id) or []
         except Exception as exc:
-            log.info("Live speaker lookup skipped: %s", exc)
+            log.info(self._tag + " speaker lookup skipped: %s", exc)
             return
         by_text = {}
         for k in known:
@@ -337,7 +338,7 @@ class LiveCoach:
             if spk:
                 u["speaker"] = spk
                 n += 1
-        log.info("Live speakers: named %d of %d unlabelled lines from Bee's conversation", n, len(missing))
+        log.info(self._tag + " speakers: named %d of %d unlabelled lines from Bee's conversation", n, len(missing))
 
     def _clean(self, todo: list[dict]) -> None:
         """Fix grammar and misheard words in Bee's rough realtime lines, in place (u["clean"])."""
@@ -350,7 +351,7 @@ class LiveCoach:
             out = self.llm.chat([{"role": "system", "content": CLEAN_SYSTEM}, {"role": "user", "content": lines}],
                                 temperature=0.1, max_tokens=40 + 30 * len(todo))
         except LLMError as exc:
-            log.info("Live cleanup skipped: %s", exc)
+            log.info(self._tag + " cleanup skipped: %s", exc)
             return
         fixed = {}
         for ln in str(out).splitlines():
@@ -362,7 +363,7 @@ class LiveCoach:
             better = cleaned(fixed.get(i, ""), u["text"])
             u["clean"] = better
             n += better != u["text"]
-        log.info("Live cleanup took %.1fs (%d of %d lines fixed)", time.monotonic() - t0, n, len(todo))
+        log.info(self._tag + " cleanup took %.1fs (%d of %d lines fixed)", time.monotonic() - t0, n, len(todo))
 
     def check(self, c: _Conv) -> int:
         with self.lock:
@@ -401,12 +402,12 @@ class LiveCoach:
             data = parse_json(raw)
             alerts = data.get("alerts") or []
         except LLMError as exc:
-            log.warning("Live check skipped: %s", exc)
+            log.warning(self._tag + " check skipped: %s", exc)
             return 0
         took = time.monotonic() - t0
         self._update_scene(c, data.get("scene"))
         self._update_talking(c, data.get("talking"), [u.get("speaker") for u in view[-12:]], me_names_of(settings))
-        log.info("Live check took %.1fs (%d alerts proposed)", took, len(alerts) if isinstance(alerts, list) else 0)
+        log.info(self._tag + " check took %.1fs (%d alerts proposed)", took, len(alerts) if isinstance(alerts, list) else 0)
         name = (settings.get("user_name") or "").strip().lower()
         me_names = {"me", "user", "myself"} | ({name} if name else set())
         is_me = lambda spk: str(spk or "").strip().lower() in me_names  # noqa: E731
@@ -430,18 +431,18 @@ class LiveCoach:
             quote = str(a.get("quote") or "").strip()
             text = compose_alert(kind, str(a.get("note") or a.get("text") or ""), str(a.get("say") or ""), quote)
             if kind not in KINDS or not text or not quote_found(quote, new_part):
-                log.info("Live alert dropped (unsupported kind or quote not in transcript)")
+                log.info(self._tag + " alert dropped (unsupported kind or quote not in transcript)")
                 continue
             spk = speaker_of(quote)
             if kind == "tone" and not (me_known and spk is not None and is_me(spk) and RUDE_RE.search(quote)):
                 # Only call out a line we KNOW is the user's and that is actually disrespectful. During a live
                 # conversation Bee often can't tell who is talking yet, so a wrong "You said ..." is worse than none.
-                log.info("Live tone dropped (speaker %s, not clearly the user's rude line)", spk)
+                log.info(self._tag + " tone dropped (speaker %s, not clearly the user's rude line)", spk)
                 continue
             if me_known and spk is not None:
                 # tone and promises are about what the USER said; instructions/deadlines come from the other side
                 if kind in {"tone", "commitment"} and not is_me(spk):
-                    log.info("Live %s dropped: quote was the other person's line", kind)
+                    log.info(self._tag + " %s dropped: quote was the other person's line", kind)
                     continue
                 if kind == "instruction" and is_me(spk):
                     continue
@@ -520,7 +521,7 @@ class LiveCoach:
         if new != c.talking:
             c.talking = new
             self.store.add_live_alert(c.key, c.bee_id, "talking", new, sent=False)
-            log.info("Live: talking mode is now %s", new)
+            log.info(self._tag + ": talking mode is now %s", new)
 
     def _update_scene(self, c: _Conv, scene) -> None:
         scene = re.sub(r"\s+", " ", str(scene or "")).strip().strip('."')[:120]
@@ -532,7 +533,7 @@ class LiveCoach:
             return
         c.scene = scene
         self.store.add_live_alert(c.key, c.bee_id, "scene", scene, sent=False)
-        log.info("Live scene updated")
+        log.info(self._tag + " scene updated")
 
     def _deliver(self, c: _Conv, items: list[tuple[str, str]]) -> bool:
         """One phone message per check, however many things it found."""
