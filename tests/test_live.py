@@ -71,9 +71,9 @@ def test_live_alerts_are_sent_grounded_and_deduped(engine):
     prompt = "\n".join(m["content"] for m in coach.llm.calls[-1])
     assert "inventory report" in prompt and "instruction" in prompt and "misunderstanding" in prompt
     # same alerts again on the next check -> nothing new is sent
-    _feed(coach, [("Unknown", "And remember the supplier call, it's important, they close at four today.")] * 3)
+    _feed(coach, [("Unknown", "And remember the supplier call, it's important, they close early today.")] * 3)
     n = len(coach.llm.calls)
-    assert coach.tick(force=True) == 0 and len(coach.llm.calls) == n + 1   # it did check, but found nothing new
+    assert coach.tick(force=True) == 0 and len(coach.llm.calls) == n + 2   # cleaned + checked, nothing new
     _feed(coach)                                    # same things said again -> quotes match, but already sent
     assert coach.tick(force=True) == 0 and len(sent) == 1
     stored = engine.store.live_alerts(conv_key="uuid-1")
@@ -269,10 +269,11 @@ def test_live_cleans_up_rough_text_and_uses_it(engine):
     class CleanLLM(LiveLLM):
         def chat(self, messages, **kw):
             self.calls.append(messages)
-            return json.dumps({"heard": "Unknown: Are you going to drop her off at the school by three?\n"
-                                        "Bryston: Yeah, I got her. I'll be there by three.",
-                               "alerts": [{"kind": "commitment", "quote": "i'll be their by three",
-                                           "fixed": "I'll be there by three", "note": "You promised the 3pm drop-off"}]})
+            if messages[0]["content"].startswith("You fix speech-to-text"):
+                return ("1. Unknown: You gonna drop her off at the school by three or nah?\n"
+                        "2. Bryston: Yeah, I got her. I'll be there by three.")
+            return json.dumps({"alerts": [{"kind": "commitment", "quote": "I'll be there by three",
+                                           "note": "You promised the 3pm drop-off"}]})
 
     engine.store.set_setting("live_mode", "1")
     engine.store.set_setting("user_name", "Bryston")
@@ -281,11 +282,17 @@ def test_live_cleans_up_rough_text_and_uses_it(engine):
     coach.MIN_GAP = 0
     _feed(coach, utts)
     coach.tick(force=True)
-    assert sent and "\"I'll be there by three\"" in sent[0]                 # ping shows the corrected line
-    assert "Are you going to drop her off at the school by three" in coach.convs["uuid-1"].heard
-    _feed(coach, [("Unknown", "aight bet see you then bro, don't be late this time")])
-    coach.tick(force=True)
-    assert "cleaned-up reading" in coach.llm.calls[-1][-1]["content"]      # next check understands it better
+    check = coach.llm.calls[-1][-1]["content"]
+    assert "drop her off at the school by three or nah?" in check and "by tree" not in check   # model reads clean text
+    assert any("\"I'll be there by three\"" in t for t in sent)                                # ping shows clean line
+    assert any("by three" in t and "⏰" in t for t in sent)          # safety net catches the fixed "by three"
     assert "Cleaned up:" in coach.status()
     # a "fix" that changes the line into something else is rejected
     assert cleaned("I will buy you a car tomorrow", "i'll be their by three") == "i'll be their by three"
+
+
+def test_spelled_out_times_count_as_deadlines():
+    from nexus.live import DEADLINE_RE
+    assert DEADLINE_RE.search("I'll pick up the kids by three")
+    assert DEADLINE_RE.search("meet at mom's at six thirty")
+    assert not DEADLINE_RE.search("split it by three people")
