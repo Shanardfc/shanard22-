@@ -259,3 +259,33 @@ def test_tone_ping_only_for_users_clearly_rude_line(engine):
     _feed(coach, utts)
     coach.tick(force=True)
     assert len(sent) == 1 and "You said \"shut up, that's not my problem\"" in sent[0]
+
+
+def test_live_cleans_up_rough_text_and_uses_it(engine):
+    from nexus.live import cleaned
+    utts = [("Unknown", "you gonna drop her off at the the school by tree or nah"),
+            ("Bryston", "yeah i got her i'll be their by three")]
+
+    class CleanLLM(LiveLLM):
+        def chat(self, messages, **kw):
+            self.calls.append(messages)
+            return json.dumps({"heard": "Unknown: Are you going to drop her off at the school by three?\n"
+                                        "Bryston: Yeah, I got her. I'll be there by three.",
+                               "alerts": [{"kind": "commitment", "quote": "i'll be their by three",
+                                           "fixed": "I'll be there by three", "note": "You promised the 3pm drop-off"}]})
+
+    engine.store.set_setting("live_mode", "1")
+    engine.store.set_setting("user_name", "Bryston")
+    sent = []
+    coach = LiveCoach(engine.store, CleanLLM([]), lambda t: sent.append(t) or True)
+    coach.MIN_GAP = 0
+    _feed(coach, utts)
+    coach.tick(force=True)
+    assert sent and "\"I'll be there by three\"" in sent[0]                 # ping shows the corrected line
+    assert "Are you going to drop her off at the school by three" in coach.convs["uuid-1"].heard
+    _feed(coach, [("Unknown", "aight bet see you then bro, don't be late this time")])
+    coach.tick(force=True)
+    assert "cleaned-up reading" in coach.llm.calls[-1][-1]["content"]      # next check understands it better
+    assert "Cleaned up:" in coach.status()
+    # a "fix" that changes the line into something else is rejected
+    assert cleaned("I will buy you a car tomorrow", "i'll be their by three") == "i'll be their by three"

@@ -62,11 +62,16 @@ Fields:
 - "say": the exact words the user could say next, in first person, in the USER's own casual way of talking (their
   slang, short). Never formal, corporate or over-apologetic ("I'm sorry, I think there's been a misunderstanding").
   Required for tone, misunderstanding and advice. Empty for the others.
+"heard": FIRST, rewrite the NEW PART the way people actually meant it: fix misheard words, grammar and punctuation,
+split run-together sentences, one "Speaker: line" per line. Keep their slang and meaning; never add anything; write
+[unclear] for bits you can't make out. Max 80 words (the most recent lines if it's longer). Base the alerts on this.
+In each alert, "fixed" is the quote cleaned up the same way.
 "scene": where the user is + what they're doing + who with, max 15 words, ONLY from clear evidence (what the user
 told you, or what's obvious in the conversation). Repeat the current scene if nothing changed; "" if unclear.
 Only include things genuinely useful right now; small talk needs nothing. At most one advice. Don't repeat ALREADY SENT.
-Reply with JSON only: {{"scene": "...", "alerts": [{{"kind":
-"instruction|deadline|commitment|misunderstanding|tone|advice", "quote": "...", "note": "...", "say": "..."}}]}}"""
+Reply with JSON only: {{"heard": "...", "scene": "...", "alerts": [{{"kind":
+"instruction|deadline|commitment|misunderstanding|tone|advice", "quote": "...", "fixed": "...", "note": "...",
+"say": "..."}}]}}"""
 
 
 def _words(s: str) -> list[str]:
@@ -108,6 +113,20 @@ RUDE_RE = re.compile(r"\b(?:shut up|stfu|stupid|idiot|dumb(?:ass)?|moron|f+u+c+k
 VAGUE = re.compile(r"^(i'?m concerned|i think you might|you might want to|consider|try a more|be more)\b", re.I)
 
 
+def overlap(a: str, b: str) -> float:
+    """Share of a's words that also appear in b."""
+    wa, wb = _words(a), set(_words(b))
+    return sum(w in wb for w in wa) / max(len(wa), 1)
+
+
+def cleaned(fixed: str, raw: str) -> str:
+    """Nexus's grammar-fixed reading of a rough line, if it's still clearly the same line; else the raw text."""
+    fixed = re.sub(r"\s+", " ", str(fixed or "")).strip().strip('"\'“”')
+    if fixed and overlap(raw, fixed) >= 0.5 and overlap(fixed, raw) >= 0.4 and len(fixed) <= 2 * len(raw) + 20:
+        return fixed
+    return raw
+
+
 def compose_alert(kind: str, note: str, say: str, quote: str) -> str:
     """Build the phone text in code, so every ping says WHAT was said and WHAT to say - never vague advice."""
     note, say = note.strip().rstrip("."), say.strip().strip('"\'“”')
@@ -144,6 +163,7 @@ class _Conv:
         self.started = time.monotonic()
         self.checks = 0
         self.scene = ""          # where/what, worked out during the conversation
+        self.heard = ""          # Nexus's grammar-fixed reading of the rough realtime text (most recent part)
         self.summary = ""        # Bee's own running title/summary, if it sends one
 
     def transcript(self) -> str:
@@ -277,7 +297,7 @@ class LiveCoach:
                  "\n\nReply with the JSON now."}]
         t0 = time.monotonic()
         try:
-            raw = self.llm.chat(msgs, json_mode=True, temperature=0.2, max_tokens=200)
+            raw = self.llm.chat(msgs, json_mode=True, temperature=0.2, max_tokens=380)
             data = parse_json(raw)
             alerts = data.get("alerts") or []
         except LLMError as exc:
@@ -285,6 +305,7 @@ class LiveCoach:
             return 0
         took = time.monotonic() - t0
         self._update_scene(c, data.get("scene"))
+        self._update_heard(c, data.get("heard"), new_part)
         log.info("Live check took %.1fs (%d alerts proposed)", took, len(alerts) if isinstance(alerts, list) else 0)
         name = (settings.get("user_name") or "").strip().lower()
         me_names = {"me", "user", "myself"} | ({name} if name else set())
@@ -303,7 +324,8 @@ class LiveCoach:
                 continue
             kind = str(a.get("kind") or "").lower()
             quote = str(a.get("quote") or "").strip()
-            text = compose_alert(kind, str(a.get("note") or a.get("text") or ""), str(a.get("say") or ""), quote)
+            text = compose_alert(kind, str(a.get("note") or a.get("text") or ""), str(a.get("say") or ""),
+                                 cleaned(a.get("fixed"), quote))
             if kind not in KINDS or not text or not quote_found(quote, new_part):
                 log.info("Live alert dropped (unsupported kind or quote not in transcript)")
                 continue
@@ -365,11 +387,23 @@ class LiveCoach:
             lines.append(f"- GPS from the user's phone (Bee): {place}")
         if c.scene:
             lines.append(f"- Scene so far: {c.scene}")
+        if c.heard:
+            lines.append("- Your cleaned-up reading of the conversation so far (fixes Bee's mishearings):\n" +
+                         c.heard[-900:])
         if c.summary:
             lines.append(f"- Bee's summary so far: {c.summary}")
         now = datetime.now().astimezone()
         lines.append(f"- Local time: {now.strftime('%A %H:%M')}")
         return "WHAT'S GOING ON:\n" + "\n".join(lines)
+
+    def _update_heard(self, c: _Conv, heard, new_part: str) -> None:
+        """Keep the cleaned-up reading only if it's clearly the same speech (guards against made-up lines)."""
+        if isinstance(heard, list):
+            heard = "\n".join(map(str, heard))
+        heard = str(heard or "").strip()
+        if not heard or overlap(heard, new_part) < 0.5:
+            return
+        c.heard = (c.heard + "\n" + heard)[-1500:].lstrip()
 
     def _update_scene(self, c: _Conv, scene) -> None:
         scene = re.sub(r"\s+", " ", str(scene or "")).strip().strip('."')[:120]
@@ -411,8 +445,10 @@ class LiveCoach:
             for c in sorted(active, key=lambda c: c.last_activity, reverse=True):
                 ago = int(now - max(u.get("_arrived", 0) for u in c.utts))
                 last = c.utts[-1]["text"]
+                fixed = c.heard.strip().splitlines()[-1] if c.heard.strip() else ""
                 lines.append(f"🎙️ Hearing a conversation: {len(c.utts)} lines, {len(_words(c.transcript()))} words, "
-                             f"last line {ago}s ago, {c.checks} checks.\nLast heard: \"{last[:120]}\"" +
+                             f"last line {ago}s ago, {c.checks} checks.\nBee heard: \"{last[:120]}\"" +
+                             (f"\nCleaned up: \"{fixed[:160]}\"" if fixed else "") +
                              (f"\nScene: {c.scene}" if c.scene else ""))
         on = "on" if self.enabled() else "OFF"
         if not lines:
