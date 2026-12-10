@@ -235,3 +235,27 @@ def test_coverage_matches_by_content_when_bee_gives_no_uuid(engine):
     final = "\n".join(f"{s}: {t}" for s, t in UTTS)
     assert coach.coverage("888", final) == 100
     assert any("heard 5 of 5 lines" in e["message"] for e in engine.store.events())
+
+
+def test_no_tone_ping_on_unknown_speaker_or_casual_talk(engine):
+    utts = [("Bryston", "Yo what's good, you coming through later or nah?"),
+            ("Unknown", "Girl, you is okay. Go ahead and drop her, it's kind of hung."),
+            ("Bryston", "Oh shit what the fuck, that's crazy bro, I'm dead.")]
+    alerts = [{"kind": "tone", "quote": "Go ahead and drop her", "note": "harsh", "say": "I hear you, it's fine"},
+              {"kind": "tone", "quote": "that's crazy bro, I'm dead", "note": "swearing", "say": "Wow, that's surprising"}]
+    coach, sent = _coach(engine, alerts)
+    _feed(coach, utts)
+    coach.tick(force=True)
+    assert sent == []                         # other person's line, and casual swearing between friends: no pings
+    prompt = coach.llm.calls[-1][0]["content"]
+    assert "REALTIME speech-to-text" in prompt and "never flag it" in prompt
+
+
+def test_tone_ping_only_for_users_clearly_rude_line(engine):
+    utts = [("Unknown", "Can you send me the file by tonight?"),
+            ("Bryston", "Bro shut up, that's not my problem, I don't care.")]
+    coach, sent = _coach(engine, [{"kind": "tone", "quote": "shut up, that's not my problem",
+                                   "note": "Cold", "say": "My bad, I got a lot on, I'll look tonight"}])
+    _feed(coach, utts)
+    coach.tick(force=True)
+    assert len(sent) == 1 and "You said \"shut up, that's not my problem\"" in sent[0]

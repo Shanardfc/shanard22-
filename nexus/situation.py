@@ -94,12 +94,12 @@ class BeeLocator:
 
     def __init__(self, client, store):
         self.client, self.store = client, store
-        self._at, self._value = 0.0, ""
+        self._at, self._value = None, ""
 
     def now(self) -> str:
         if self.store.get_setting("bee_location", "1") != "1":
             return ""
-        if time.monotonic() - self._at < self.TTL:
+        if self._at is not None and time.monotonic() - self._at < self.TTL:
             return self._value
         self._at = time.monotonic()
         try:
