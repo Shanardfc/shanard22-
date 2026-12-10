@@ -73,6 +73,7 @@ class Engine:
         self.notifier = Notifier(self.store, self._send, lambda: bool(self.bot and self.bot.chat_id))
         self.bee: BeeSync | None = None
         self.live: LiveCoach | None = None
+        self.claude_live: LiveCoach | None = None   # NEXUS_AI=both: a second live coach running on Claude
         bee_on = os.environ.get("BEE_ENABLED", "0") == "1" or bee_client is not None
         if bee_on:
             self.bee = BeeSync(self.store, bee_client or BeeClient(cfg.bee_api_base, cfg.bee_api_key))
@@ -80,8 +81,20 @@ class Engine:
             self.assistant.locate = self.locator.now
             self.live = LiveCoach(self.store, ForegroundLLM(self._chat_llm, self.gate), lambda t: self._send(t, None),
                                   locate=self.locator.now, speakers=self.bee.client.live_utterances)
+            if cfg.ai == "both":
+                # Claude coaches live too, side by side with the local coach; everything else stays local
+                try:
+                    from .cloud_llm import ClaudeLLM
+                    claude = ClaudeLLM(cfg.claude_live_model or cfg.claude_model, effort="low", fallback=None)
+                    self.claude_live = LiveCoach(self.store, claude, lambda t: self._send(t, None),
+                                                 locate=self.locator.now, speakers=self.bee.client.live_utterances,
+                                                 label="🟠 Claude Live")
+                    log.info("Live: Claude (%s) coaches live next to the local model", claude.model)
+                except Exception as exc:
+                    log.warning("NEXUS_AI=both but Claude can't start (%s); live mode stays local only", exc)
             if self.bot:
-                self.bot.live_status = self.live.status
+                self.bot.live_status = self.live_status
+                self.bot.claude_live = self.claude_live is not None
         else:
             self.store.set_device("bee", "not configured", "Set BEE_ENABLED=1 and run `bee proxy` (see docs/BEE.md)")
         self.store.set_device("plaud", "import folder", f"Drop exports into {cfg.inbox_dir / 'plaud'}")
@@ -213,7 +226,8 @@ class Engine:
             for cid in self.bee.sync():
                 conv = self.store.get_conversation(cid) if self.live else None
                 if conv and conv.get("external_id"):
-                    self.live.coverage(conv["external_id"], conv.get("transcript") or "")
+                    for coach in self.coaches():
+                        coach.coverage(conv["external_id"], conv.get("transcript") or "")
             if self.store.get_setting("bee_sync_todos") == "1":
                 self.bee.sync_todos()
             self._wake_worker.set()
@@ -246,6 +260,19 @@ class Engine:
             n = self.store.purge_old_transcripts(int(s.get("keep_transcripts_days") or 0))
             if n:
                 self.store.log("privacy", f"Auto-deleted {n} old raw transcripts (retention setting)")
+
+    def coaches(self) -> list:
+        return [c for c in (self.live, self.claude_live) if c is not None]
+
+    def _live_event(self, event: str, payload: dict) -> None:
+        for coach in self.coaches():
+            try:
+                coach.on_event(event, payload)
+            except Exception:
+                log.exception("Live event handling failed")
+
+    def live_status(self) -> str:
+        return "\n\n".join(c.status() for c in self.coaches()) or "Live mode needs Bee."
 
     def check_ollama(self) -> dict:
         h = self.llm.health() if hasattr(self.llm, "health") else {"ok": True, "model_present": True}
@@ -303,12 +330,13 @@ class Engine:
             self._loop("bee", self._bee_tick, self.cfg.bee_poll_minutes * 60, self._wake_bee)
             if stream_enabled():
                 t = threading.Thread(target=stream_loop, args=(self.bee.client, self._wake_bee.set, self._stop),
-                                     kwargs={"on_event": self.live.on_event if self.live else None},
+                                     kwargs={"on_event": self._live_event if self.live else None},
                                      name="bee-stream", daemon=True)
                 self.threads.append(t)
                 t.start()
-                if self.live:
-                    t = threading.Thread(target=self.live.run, args=(self._stop,), name="bee-live", daemon=True)
+                for coach in self.coaches():
+                    name = "bee-live-claude" if coach is self.claude_live else "bee-live"
+                    t = threading.Thread(target=coach.run, args=(self._stop,), name=name, daemon=True)
                     self.threads.append(t)
                     t.start()
         if self.bot:

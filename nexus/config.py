@@ -39,7 +39,8 @@ class Config:
     ollama_num_ctx: int = 8192
     ollama_timeout: float = 300.0
     ollama_num_gpu: int | None = None  # None = Ollama decides; 0 = CPU only
-    ai: str = "local"              # "local" (Ollama only) or "claude" (Anthropic API, local model as fallback)
+    ai: str = "local"              # "local" (Ollama only), "claude" (Anthropic API, local model as fallback)
+    #                                or "both" (all local, plus a second live coach on Claude)
     claude_model: str = "claude-opus-5-5"
     claude_live_model: str = ""    # optional different model for live checks / chat; "" = claude_model
     # Transcription (faster-whisper, local)

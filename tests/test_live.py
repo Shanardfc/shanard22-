@@ -382,3 +382,39 @@ def test_debrief_is_told_to_check_who_the_user_was_talking_to(engine):
     prompt = engine.llm.calls[-1]["messages"][-1]["content"]
     assert "First work out WHO the user is talking to" in prompt
     assert "Every line in this recording is the user's own voice" in prompt
+
+
+def test_claude_coach_runs_next_to_the_local_one_without_repeating_it(engine):
+    """NEXUS_AI=both: two coaches hear the same conversation; Claude's pings are labelled, nothing is sent twice."""
+    local, sent = _coach(engine, GOOD[:1])
+    claude = LiveCoach(engine.store, LiveLLM(GOOD), lambda t: sent.append(t) or True, label="🟠 Claude Live")
+    claude.MIN_GAP = 0
+    for coach in (local, claude):
+        _feed(coach)
+    assert local.tick() == 2 and sent[-1].startswith("⚡ Live\n⏰")   # deadline + promise (safety net)
+    assert claude.tick() == 1                            # deadline and promise were already sent by the local coach
+    assert sent[-1].startswith("🟠 Claude Live 🗣️") and "Friday 5pm" not in sent[-1]
+    assert len(engine.store.live_alerts(conv_key="uuid-1")) == 3
+    assert claude.status().startswith("🟠 Claude Live mode is on")
+
+
+def test_engine_both_mode_adds_a_claude_live_coach(cfg, monkeypatch):
+    from nexus.engine import Engine
+    from conftest import FakeTranscriber
+    import nexus.cloud_llm as cl
+    monkeypatch.setattr(cl.ClaudeLLM, "__init__", lambda self, model, effort="low", fallback=None, **k: (
+        setattr(self, "model", model), setattr(self, "fallback", fallback), setattr(self, "effort", effort))[0])
+    monkeypatch.setenv("BEE_ENABLED", "1")
+    cfg.ai = "both"
+    e = Engine(cfg, llm=FakeLLM(), transcriber=FakeTranscriber(), telegram_api=FakeTelegramAPI(), use_keyring=False)
+    assert e.claude_live is not None and e.claude_live.llm.fallback is None and not e.cloud
+    assert e.claude_live.label.startswith("🟠") and len(e.coaches()) == 2
+    e._live_event("new-utterance", {"utterance": {"speaker": "?", "text": "hello there"}, "conversation_uuid": "u"})
+    assert "u" in e.live.convs and "u" in e.claude_live.convs
+    assert "Claude Live" in e.live_status()
+    e.store.set_setting("telegram_chat_id", "42")
+    e.bot.handle_update({"update_id": 1, "message": {"message_id": 1, "chat": {"id": 42}, "text": "/privacy"}})
+    assert "Claude live" in e.bot.api.sent[-1]["text"]
+    cfg.ai = "local"
+    assert Engine(cfg, llm=FakeLLM(), transcriber=FakeTranscriber(), telegram_api=FakeTelegramAPI(),
+                  use_keyring=False).claude_live is None

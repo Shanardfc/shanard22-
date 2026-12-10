@@ -500,6 +500,11 @@ class TelegramBot:
                                        "memory snippets are sent to Anthropic to be analysed (you approved this). "
                                        "If Claude is unreachable, the local AI takes over. Audio transcription "
                                        "still runs on your PC.")
+            if getattr(self, "claude_live", False):
+                return PRIVACY + ("\n- Claude live: while live mode is on, the lines Bee hears in a conversation "
+                                  "(plus your /here note and Bee's GPS place) are also sent to Claude (Anthropic, "
+                                  "cloud) so it can coach you live next to the local AI. Its pings start with "
+                                  "🟠 Claude Live. Everything else stays on your PC.")
             return PRIVACY
         if cmd == "/status":
             return self.status_fn() if self.status_fn else "Running."

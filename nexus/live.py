@@ -211,11 +211,14 @@ class LiveCoach:
     ANCHOR_STEP = 3000       # the transcript start only moves in big steps, so the model's cache stays valid
     MIN_GAP = 30.0           # seconds between two live pings
     IDLE_DROP = 2 * 3600     # forget a live transcript after 2 h without activity
+    _shared = threading.Lock()   # coaches running side by side never send the same heads-up twice
 
-    def __init__(self, store, llm, send, locate=None, speakers=None):
+    def __init__(self, store, llm, send, locate=None, speakers=None, label="⚡ Live"):
         """send(text) -> bool delivers to the user's phone. locate() -> str gives the phone's current place.
-        speakers(bee_id) -> [{"text", "speaker"}] gives Bee's own speaker names for the conversation in progress."""
+        speakers(bee_id) -> [{"text", "speaker"}] gives Bee's own speaker names for the conversation in progress.
+        label starts every ping, so two coaches running side by side (local and Claude) can be told apart."""
         self.store = store
+        self.label = label
         self.locate = locate
         self.speakers = speakers
         self.llm = llm
@@ -467,9 +470,16 @@ class LiveCoach:
             fresh.append((kind, text))
         if not fresh:
             return 0
-        ok = self._deliver(c, fresh)
-        for kind, text in fresh:
-            self.store.add_live_alert(c.key, c.bee_id, kind, text, sent=ok)
+        with LiveCoach._shared:
+            # a second coach (Claude next to the local one) may have just sent the same thing: look again
+            sent_now = [a["text"] for a in self.store.live_alerts(conv_key=c.key)
+                        if a.get("kind") not in {"scene", "talking"}]
+            fresh = [(k, t) for k, t in fresh if not any(similar(t, b) for b in sent_now)]
+            if not fresh:
+                return 0
+            ok = self._deliver(c, fresh)
+            for kind, text in fresh:
+                self.store.add_live_alert(c.key, c.bee_id, kind, text, sent=ok)
         if ok:
             self.store.log("live", f"Live heads-up ({', '.join(k for k, _ in fresh)}) sent "
                                    f"{time.monotonic() - newest:.0f}s after the sentence reached Nexus "
@@ -537,9 +547,9 @@ class LiveCoach:
         if self.store.live_sent_count_since(since) >= cap or time.monotonic() - self.last_sent < self.MIN_GAP:
             return False
         if len(items) == 1:
-            msg = f"⚡ Live {ICON.get(items[0][0], '')} {items[0][1]}"
+            msg = f"{self.label} {ICON.get(items[0][0], '')} {items[0][1]}"
         else:
-            msg = "⚡ Live\n" + "\n".join(f"{ICON.get(k, '')} {t}" for k, t in items)
+            msg = f"{self.label}\n" + "\n".join(f"{ICON.get(k, '')} {t}" for k, t in items)
         ok = bool(self.send(msg))
         if ok:
             self.last_sent = time.monotonic()
@@ -562,9 +572,9 @@ class LiveCoach:
                              (f"\nScene: {c.scene}" if c.scene else ""))
         on = "on" if self.enabled() else "OFF"
         if not lines:
-            return (f"⚡ Live mode is {on}. Not hearing a conversation right now. As soon as your Bee picks up "
+            return (f"{self.label} mode is {on}. Not hearing a conversation right now. As soon as your Bee picks up "
                     "speech, lines show up here within a second or two.")
-        return f"⚡ Live mode is {on}.\n" + "\n\n".join(lines)
+        return f"{self.label} mode is {on}.\n" + "\n\n".join(lines)
 
     # ----------------------------------------------------------- after
     def coverage(self, bee_id: str, final_transcript: str) -> float | None:

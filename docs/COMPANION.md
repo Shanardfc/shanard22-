@@ -106,3 +106,15 @@ sets `NEXUS_AI=claude` and restarts Nexus. Chat, check-ins, live checks (cleanup
 If Claude is unreachable, the local model answers instead. What's sent: transcript text with Bee's speaker names,
 your chats, and memory snippets — never audio. `/privacy` shows which mode is on. Back to local:
 `setup-claude.ps1 -Off`.
+
+### Claude live next to the local AI (`NEXUS_AI=both`)
+
+    powershell -ExecutionPolicy Bypass -File scripts\windows\setup-claude.ps1 -Both
+
+Everything stays local (chat, check-ins, debriefs), and a second live coach runs on Claude. Both hear the same Bee
+conversation; the local coach's pings start with `⚡ Live`, Claude's with `🟠 Claude Live`. They share one list of
+sent heads-ups, so the same thing is never sent twice, and they share the hourly ping cap (`/live` settings).
+Claude live has no local fallback (the local coach is already running). What's sent to Anthropic: the lines Bee hears
+during a conversation while live mode is on, your `/here` note and Bee's GPS place. `/live status` shows both coaches.
+Cost: every check sends the conversation so far (cached) plus the new lines; `CLAUDE_LIVE_MODEL=claude-haiku-5-5`
+makes it much cheaper.

@@ -3,8 +3,9 @@
 #
 # - Get a key at https://console.anthropic.com -> API Keys (a Console account, separate from claude.ai; add credit there)
 # - The key is typed with hidden input, checked with Anthropic, and saved only to .env on this PC (git ignores it)
+# - With -Both: everything stays local, and Claude ALSO coaches you live (its pings start with "Claude Live")
 # - To go back to fully local: set NEXUS_AI=local in .env (or run this script with -Off)
-param([switch]$Off)
+param([switch]$Off, [switch]$Both)
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Root = Resolve-Path "$PSScriptRoot\..\.."
@@ -24,7 +25,8 @@ function Restart-Nexus {
 if ($Off) { Set-EnvValue "NEXUS_AI" "local"; Restart-Nexus; Write-Host "Nexus is fully local again." -ForegroundColor Green; exit 0 }
 
 Write-Host "`n=== Use Claude for Nexus ===`n" -ForegroundColor Cyan
-Write-Host "Your conversation transcripts, chats and memory snippets will be sent to Anthropic to be analysed."
+if ($Both) { Write-Host "While live mode is on, what Bee hears in a conversation will also be sent to Anthropic (Claude) for live coaching." }
+else { Write-Host "Your conversation transcripts, chats and memory snippets will be sent to Anthropic to be analysed." }
 $sec = Read-Host "Paste your Anthropic API key (input is hidden)" -AsSecureString
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
 try { $Key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim() } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
@@ -35,6 +37,7 @@ try {
 Write-Host "Key OK." -ForegroundColor Green
 & (Join-Path $Root ".venv\Scripts\python.exe") -m pip install -q "anthropic>=2.19"
 Set-EnvValue "ANTHROPIC_API_KEY" $Key
-Set-EnvValue "NEXUS_AI" "claude"
+if ($Both) { Set-EnvValue "NEXUS_AI" "both" } else { Set-EnvValue "NEXUS_AI" "claude" }
 Restart-Nexus
-Write-Host "Done. Nexus now uses Claude (local AI as backup). Text your bot to try it." -ForegroundColor Green
+if ($Both) { Write-Host "Done. Claude now coaches you live next to the local AI (pings start with 'Claude Live')." -ForegroundColor Green }
+else { Write-Host "Done. Nexus now uses Claude (local AI as backup). Text your bot to try it." -ForegroundColor Green }
