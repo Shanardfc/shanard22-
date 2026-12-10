@@ -494,6 +494,12 @@ class TelegramBot:
         if cmd in ("/start", "/help"):
             return HELP
         if cmd == "/privacy":
+            if getattr(self, "cloud_ai", False):
+                return PRIVACY.replace("- AI runs locally (Ollama); transcription runs locally (faster-whisper).",
+                                       "- AI: Claude (Anthropic, cloud). Your conversation transcripts, chats and "
+                                       "memory snippets are sent to Anthropic to be analysed (you approved this). "
+                                       "If Claude is unreachable, the local AI takes over. Audio transcription "
+                                       "still runs on your PC.")
             return PRIVACY
         if cmd == "/status":
             return self.status_fn() if self.status_fn else "Running."

@@ -93,3 +93,16 @@ Limits:
 - **No double-texting:** once a check-in is unanswered, no new one goes out until you reply.
 
 Telegram commands: `/checkins`, `/checkins off`, `/checkins on`, `/checkins 5`, `/checkins morning 8:30`.
+
+## Optional: Claude (cloud) instead of the local AI
+
+You approved sending conversation transcripts to a cloud AI (Dec 2026). Run on the PC:
+
+    powershell -ExecutionPolicy Bypass -File scripts\windows\setup-claude.ps1
+
+It asks for an Anthropic API key (console.anthropic.com → API Keys; hidden input), checks it, saves it to `.env`,
+sets `NEXUS_AI=claude` and restarts Nexus. Chat, check-ins, live checks (cleanup + coaching) and debriefs then use
+`CLAUDE_MODEL` (default `claude-opus-5-5`; set `CLAUDE_LIVE_MODEL` to use a different one for live checks and chat).
+If Claude is unreachable, the local model answers instead. What's sent: transcript text with Bee's speaker names,
+your chats, and memory snippets — never audio. `/privacy` shows which mode is on. Back to local:
+`setup-claude.ps1 -Off`.

@@ -9,3 +9,6 @@ keyring>=25
 # Local transcription (CPU or NVIDIA GPU). Optional: remove if you never import audio.
 faster-whisper>=1.1
 av>=11,<19   # av 19 removed an argument faster-whisper 1.2 uses (found in testing)
+
+# Optional cloud AI (NEXUS_AI=claude). Not needed for the fully local setup.
+anthropic>=2.19

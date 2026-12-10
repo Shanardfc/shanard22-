@@ -296,3 +296,57 @@ def test_separate_chat_model_with_fallback(tmp_path, monkeypatch):
 
     fb = ChatModelWithFallback(Missing("http://x", "llama3.2:3b"), Main("http://x", "llama3.1:8b"))
     assert fb.chat([{"role": "user", "content": "hi"}]) == "from main"
+
+
+class _FakeAnthropic:
+    """Stands in for anthropic.Anthropic in tests (no network)."""
+
+    def __init__(self, reply="Hey there!", fail=None):
+        self.reply, self.fail, self.calls = reply, fail, []
+        outer = self
+
+        class _Msgs:
+            def create(self, **kw):
+                outer.calls.append(kw)
+                if outer.fail:
+                    raise outer.fail
+                from types import SimpleNamespace as NS
+                return NS(stop_reason="end_turn", content=[NS(type="text", text=outer.reply)],
+                          usage=NS(input_tokens=10, cache_read_input_tokens=0, output_tokens=3))
+
+        from types import SimpleNamespace as NS
+        self.beta = NS(messages=_Msgs())
+
+
+def test_claude_backend_formats_requests_and_falls_back_to_local():
+    from nexus.cloud_llm import ClaudeLLM, split_messages
+    system, msgs = split_messages([{"role": "system", "content": "SYS"}, {"role": "user", "content": "hi"},
+                                   {"role": "assistant", "content": "yo"}, {"role": "system", "content": "CTX"},
+                                   {"role": "user", "content": "what's up"}])
+    assert system == "SYS" and msgs[-1] == {"role": "user", "content": "CTX\n\nwhat's up"}
+    fake = _FakeAnthropic()
+    llm = ClaudeLLM("claude-opus-5-5", client=fake)
+    assert llm.chat([{"role": "system", "content": "SYS"}, {"role": "user", "content": "hi"}], json_mode=True,
+                    temperature=0.2, max_tokens=200) == "Hey there!"
+    kw = fake.calls[-1]
+    assert kw["model"] == "claude-opus-5-5" and "temperature" not in kw and kw["max_tokens"] >= 8000
+    assert kw["fallbacks"] == "default" and "JSON object" in kw["system"][0]["text"]
+    local = FakeLLM()
+    down = ClaudeLLM("claude-opus-5-5", client=_FakeAnthropic(fail=OSError("offline")), fallback=local)
+    down.chat([{"role": "user", "content": "hi"}])
+    assert local.calls                                   # offline -> the local model answered
+
+
+def test_engine_uses_claude_only_when_switched_on(cfg, monkeypatch):
+    import nexus.cloud_llm as cl
+    monkeypatch.setattr(cl.ClaudeLLM, "__init__", lambda self, model, effort="low", fallback=None, **k: (
+        setattr(self, "model", model), setattr(self, "fallback", fallback), setattr(self, "client", _FakeAnthropic()),
+        setattr(self, "effort", effort))[0])
+    local = Engine(cfg, transcriber=FakeTranscriber(), telegram_api=FakeTelegramAPI(), use_keyring=False)
+    assert not local.cloud
+    cfg.ai = "claude"
+    e = Engine(cfg, transcriber=FakeTranscriber(), telegram_api=FakeTelegramAPI(), use_keyring=False)
+    assert e.cloud and e.assistant.llm.model == "claude-opus-5-5" and e.analyzer.llm.model == "claude-opus-5-5"
+    e.store.set_setting("telegram_chat_id", "42")
+    e.bot.handle_update({"update_id": 1, "message": {"message_id": 1, "chat": {"id": 42}, "text": "/privacy"}})
+    assert "Claude (Anthropic, cloud)" in e.bot.api.sent[-1]["text"]

@@ -45,6 +45,17 @@ class Engine:
             chat_llm = ChatModelWithFallback(
                 OllamaLLM(cfg.ollama_url, cfg.ollama_chat_model, cfg.ollama_num_ctx, cfg.ollama_timeout,
                           cfg.ollama_num_gpu), self.llm)
+        self.cloud = False
+        if cfg.ai == "claude" and llm is None:
+            try:
+                from .cloud_llm import ClaudeLLM
+                analysis_llm = ClaudeLLM(cfg.claude_model, effort="medium", fallback=self.llm)
+                chat_llm = ClaudeLLM(cfg.claude_live_model or cfg.claude_model, effort="low", fallback=chat_llm)
+                self.analyzer = Analyzer(self.store, BackgroundLLM(analysis_llm, self.gate))
+                self.cloud = True
+                log.info("AI: Claude (%s) with the local model as fallback", cfg.claude_model)
+            except Exception as exc:   # SDK missing or no credential: stay fully local
+                log.warning("NEXUS_AI=claude but Claude can't start (%s); staying on the local model", exc)
         self.assistant = Assistant(self.store, ForegroundLLM(chat_llm, self.gate))
         self._chat_llm = chat_llm
         self.checkins = CheckIns(self.store, ForegroundLLM(chat_llm, self.gate), lambda t: self._send(t, None))
@@ -56,6 +67,7 @@ class Engine:
             self.bot = TelegramBot(self.store, api, self.assistant, configured_chat_id=cfg.telegram_chat_id,
                                    upload_dir=cfg.home / "uploads", on_upload=self.ingest_path,
                                    status_fn=self.status_text, today_fn=self.assistant.daily_summary)
+            self.bot.cloud_ai = self.cloud
         else:
             self.store.set_device("telegram", "not configured", "Set TELEGRAM_BOT_TOKEN in .env")
         self.notifier = Notifier(self.store, self._send, lambda: bool(self.bot and self.bot.chat_id))
@@ -243,8 +255,12 @@ class Engine:
             self.store.set_device("ollama", "error", f"Model missing — run: ollama pull {self.llm.model}")
         else:
             chat = getattr(self.assistant.llm, "model", self.llm.model)
-            self.store.set_device("ollama", "ready", f"Model {self.llm.model}" +
-                                  (f", chat {chat}" if chat != self.llm.model else ""))
+            if self.cloud:
+                self.store.set_device("ollama", "ready", f"Claude ({chat}) in the cloud; local {self.llm.model} "
+                                                         "as backup")
+            else:
+                self.store.set_device("ollama", "ready", f"Model {self.llm.model}" +
+                                      (f", chat {chat}" if chat != self.llm.model else ""))
         return h
 
     def start(self) -> None:

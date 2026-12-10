@@ -239,7 +239,7 @@ class ForegroundLLM(_Wrapped):
 
     def chat(self, messages, *, json_mode=False, temperature=0.4, on_token=None, max_tokens=None):
         with self.gate:
-            if isinstance(self.llm, OllamaLLM):
+            if isinstance(self.llm, OllamaLLM) or getattr(self.llm, "streams", False):
                 return self.llm.chat(messages, json_mode=json_mode, temperature=temperature,
                                      on_token=on_token, max_tokens=max_tokens)
             return self.llm.chat(messages, json_mode=json_mode, temperature=temperature)
