@@ -67,7 +67,7 @@ class Engine:
             self.locator = BeeLocator(self.bee.client, self.store)
             self.assistant.locate = self.locator.now
             self.live = LiveCoach(self.store, ForegroundLLM(self._chat_llm, self.gate), lambda t: self._send(t, None),
-                                  locate=self.locator.now)
+                                  locate=self.locator.now, speakers=self.bee.client.live_utterances)
             if self.bot:
                 self.bot.live_status = self.live.status
         else:

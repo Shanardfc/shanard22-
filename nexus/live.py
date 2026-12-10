@@ -181,10 +181,12 @@ class LiveCoach:
     MIN_GAP = 30.0           # seconds between two live pings
     IDLE_DROP = 2 * 3600     # forget a live transcript after 2 h without activity
 
-    def __init__(self, store, llm, send, locate=None):
-        """send(text) -> bool delivers to the user's phone. locate() -> str gives the phone's current place."""
+    def __init__(self, store, llm, send, locate=None, speakers=None):
+        """send(text) -> bool delivers to the user's phone. locate() -> str gives the phone's current place.
+        speakers(bee_id) -> [{"text", "speaker"}] gives Bee's own speaker names for the conversation in progress."""
         self.store = store
         self.locate = locate
+        self.speakers = speakers
         self.llm = llm
         self.send = send
         self.convs: dict[str, _Conv] = {}
@@ -214,6 +216,8 @@ class LiveCoach:
                                "start": u.get("start"), "_arrived": time.monotonic()})
                 c.last_activity = time.monotonic()
                 n = len(c.utts)
+            if n == 1:
+                log.info("Live: first line fields from Bee: %s", ", ".join(sorted(map(str, u.keys())))[:200])
             if n == 1 or n % 25 == 0:
                 with self.lock:
                     spk = sorted({str(x.get("speaker")) for x in c.utts})
@@ -274,6 +278,33 @@ class LiveCoach:
 
     CLEAN_MAX = 12           # clean at most this many new lines per check (the rest stay as Bee heard them)
 
+    def _fill_speakers(self, c: _Conv, utts: list[dict]) -> None:
+        """Put Bee's speaker names (e.g. the user's name vs "Unknown") on live lines that arrived without one."""
+        missing = [u for u in utts if u.get("speaker") in (None, "", "?")]
+        if not missing or not self.speakers:
+            return
+        try:
+            known = self.speakers(c.bee_id) or []
+        except Exception as exc:
+            log.info("Live speaker lookup skipped: %s", exc)
+            return
+        by_text = {}
+        for k in known:
+            if k.get("speaker"):
+                by_text[" ".join(_words(k["text"]))] = str(k["speaker"])
+        n = 0
+        for u in missing:
+            key = " ".join(_words(u["text"]))
+            spk = by_text.get(key)
+            if spk is None:
+                best = max(by_text.items(), key=lambda kv: overlap(u["text"], kv[0]), default=None)
+                if best and overlap(u["text"], best[0]) >= 0.8 and overlap(best[0], u["text"]) >= 0.6:
+                    spk = best[1]
+            if spk:
+                u["speaker"] = spk
+                n += 1
+        log.info("Live speakers: named %d of %d unlabelled lines from Bee's conversation", n, len(missing))
+
     def _clean(self, todo: list[dict]) -> None:
         """Fix grammar and misheard words in Bee's rough realtime lines, in place (u["clean"])."""
         todo = [u for u in todo if "clean" not in u][-self.CLEAN_MAX:]
@@ -308,6 +339,7 @@ class LiveCoach:
             utts = list(c.utts)
             c.checked_chars, c.checked_utts, c.last_check = len(raw_full), len(c.utts), time.monotonic()
             c.checks += 1
+        self._fill_speakers(c, utts)
         self._clean(utts[first_new:])
         view = [dict(u, text=u.get("clean") or u["text"]) for u in utts]
         new_utts = view[first_new:]

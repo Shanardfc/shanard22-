@@ -296,3 +296,30 @@ def test_spelled_out_times_count_as_deadlines():
     assert DEADLINE_RE.search("I'll pick up the kids by three")
     assert DEADLINE_RE.search("meet at mom's at six thirty")
     assert not DEADLINE_RE.search("split it by three people")
+
+
+def test_live_lines_get_speaker_names_from_bee(engine):
+    utts = [(None, "Can you send me the file by tonight?"),
+            (None, "Bro shut up, that's not my problem, I don't care.")]
+    bee_lines = [{"speaker": "Unknown", "text": "Can you send me the file by tonight?"},
+                 {"speaker": "Bryston", "text": "Bro, shut up. That's not my problem. I don't care."}]
+    coach, sent = _coach(engine, [{"kind": "tone", "quote": "shut up, that's not my problem",
+                                   "note": "Cold", "say": "My bad, I got a lot on, I'll look tonight"}])
+    coach.speakers = lambda bee_id: bee_lines
+    _feed(coach, utts)
+    coach.tick(force=True)
+    assert [u["speaker"] for u in coach.convs["uuid-1"].utts] == ["Unknown", "Bryston"]
+    assert any("You said" in t for t in sent)          # now known to be the user's line -> tone ping allowed
+    assert any("⏰" in t and "tonight" in t for t in sent)   # and the deadline is the other person's
+
+
+def test_bee_client_live_utterances_picks_capturing_conversation():
+    from nexus.integrations.bee import BeeClient
+    c = BeeClient("http://x")
+    c.list_conversations = lambda limit=3: {"conversations": [{"id": 9, "state": "CAPTURING"},
+                                                              {"id": 8, "state": "COMPLETED"}]}
+    c.get_conversation = lambda cid: {"id": cid, "transcriptions": [{"realtime": True, "utterances": [
+        {"speaker": "Bryston", "text": "yo"}, {"speaker": "Unknown", "text": ""}]}]}
+    assert c.live_utterances() == [{"speaker": "Bryston", "text": "yo"}]
+    c.list_conversations = lambda limit=3: {"conversations": [{"id": 8, "state": "COMPLETED"}]}
+    assert c.live_utterances() == []

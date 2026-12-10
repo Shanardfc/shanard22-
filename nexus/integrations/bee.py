@@ -94,6 +94,21 @@ class BeeClient:
         data = self._get(f"/v1/conversations/{cid}")
         return data.get("conversation", data) if isinstance(data, dict) else data
 
+    def live_utterances(self, bee_id=None) -> list[dict]:
+        """Lines of the conversation Bee is recording right now, WITH speaker names.
+
+        The live stream's new-utterance events carry no usable speaker, but the in-progress conversation's realtime
+        transcription does (checked against the real API, Dec 2026: 'Bryston' / 'Unknown')."""
+        if bee_id is None:
+            convs = self.list_conversations(limit=3).get("conversations") or []
+            live = [c for c in convs if str(c.get("state") or "").upper() == "CAPTURING"]
+            if not live:
+                return []
+            bee_id = live[0]["id"]
+        detail = self.get_conversation(bee_id)
+        return [u for t in (detail.get("transcriptions") or []) for u in (t.get("utterances") or [])
+                if (u or {}).get("text")]
+
     def current_location(self) -> dict:
         """GET /v1/locations/current -> {location: {address, latitude, longitude, created_at, ...}, is_recent,
         age_ms, recent_threshold_ms, timezone} (shape checked against the real API, Dec 2026)."""
