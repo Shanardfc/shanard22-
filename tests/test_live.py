@@ -323,3 +323,62 @@ def test_bee_client_live_utterances_picks_capturing_conversation():
     assert c.live_utterances() == [{"speaker": "Bryston", "text": "yo"}]
     c.list_conversations = lambda limit=3: {"conversations": [{"id": 8, "state": "COMPLETED"}]}
     assert c.live_utterances() == []
+
+
+class TalkLLM(LiveLLM):
+    def __init__(self, alerts, talking):
+        super().__init__(alerts)
+        self.talking = talking
+
+    def chat(self, messages, **kw):
+        self.calls.append(messages)
+        return json.dumps({"talking": self.talking, "alerts": self.alerts})
+
+
+def _talk_coach(engine, alerts, talking):
+    engine.store.set_setting("live_mode", "1")
+    engine.store.set_setting("user_name", "Bryston")
+    sent = []
+    coach = LiveCoach(engine.store, TalkLLM(alerts, talking), lambda t: sent.append(t) or True)
+    coach.MIN_GAP = 0
+    return coach, sent
+
+
+def test_talking_to_myself_is_recognised_from_speakers_and_skips_social_pings(engine):
+    solo = [("Bryston", "Ok so tomorrow I gotta hit the gym first thing."),
+            ("Bryston", "Then I need to call the landlord about the sink, that's been broken for a week."),
+            ("Bryston", "And honestly I'm tired of putting stuff off, shut up and just do it."),
+            ("Bryston", "I'll get the rent sorted by Friday.")]
+    coach, sent = _talk_coach(engine, [
+        {"kind": "tone", "quote": "shut up and just do it", "note": "harsh", "say": "Come on, let's get it done"},
+        {"kind": "misunderstanding", "quote": "call the landlord about the sink", "note": "unclear",
+         "say": "Wait which sink are we talking about?"}], "conversation")
+    _feed(coach, solo)
+    coach.tick(force=True)
+    assert coach.convs["uuid-1"].talking == "solo"
+    assert not any("🗣️" in t or "❓" in t for t in sent)          # no rude/misunderstanding pings at yourself
+    assert any("🤝" in t and "by Friday" in t for t in sent)        # but your own plans still count
+    _feed(coach, [("Bryston", "Alright and after that I'm going to clean the whole kitchen today.")])
+    coach.tick(force=True)
+    assert "talking to themselves" in coach.llm.calls[-1][-1]["content"]
+
+
+def test_model_must_agree_twice_before_switching_mode(engine):
+    coach, _ = _talk_coach(engine, [], "solo")
+    _feed(coach, [(None, "hmm what was I gonna say, oh right the car needs gas")])
+    coach.tick(force=True)
+    assert coach.convs["uuid-1"].talking == ""
+    _feed(coach, [(None, "and then I should probably grab groceries on the way back home")])
+    coach.tick(force=True)
+    assert coach.convs["uuid-1"].talking == "solo"
+
+
+def test_debrief_is_told_to_check_who_the_user_was_talking_to(engine):
+    t = "\n".join(["Bryston: ok so first the gym", "Bryston: then the landlord", "Bryston: then rent",
+                   "Bryston: then sleep early for once"])
+    engine.store.set_setting("user_name", "Bryston")
+    engine.store.add_conversation("bee", t, external_id="4242")
+    engine.process_one()
+    prompt = engine.llm.calls[-1]["messages"][-1]["content"]
+    assert "First work out WHO the user is talking to" in prompt
+    assert "Every line in this recording is the user's own voice" in prompt

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from .db import Store
@@ -15,6 +16,7 @@ from .llm import LLM, LLMError, parse_json
 from .persona import COACHING_THEMES, system_prompt
 from .safety import injection_flags, wrap_untrusted
 from .situation import context_line, situation_at
+from .live import me_names_of
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +74,13 @@ FRIEND_MESSAGE_RULES = """Style rules for "message" (the user wants a FRIEND, no
   sign-up offers as advice.
 - Only coach on a line if you can say concretely why it's a problem and what to say instead. If not, skip it.
 - Plain text with simple "-" bullets. No markdown headers; one or two emojis max."""
+
+
+TALKING_RULE = ("First work out WHO the user is talking to: someone else (a real conversation), nobody (talking to "
+                "themselves, thinking out loud, a voice note, practising), one side of a phone call, or nobody because "
+                "it's other people/TV in the background. If it's self-talk, treat it as their own thoughts: pull out "
+                "ideas, plans and to-dos, don't invent another participant, and don't critique how they spoke to "
+                "'the other person'. If it's only background, say so briefly and don't coach.")
 
 
 def message_rules(settings: dict) -> str:
@@ -197,9 +206,12 @@ class Analyzer:
             except ValueError:
                 pass
         rows = self.store.live_alerts(bee_id=str(conv["external_id"]), start=conv.get("started_at"), end=end)
-        alerts = [a for a in rows if a.get("sent") and a.get("kind") != "scene"]
+        alerts = [a for a in rows if a.get("sent") and a.get("kind") not in {"scene", "talking"}]
         scenes = [a["text"] for a in rows if a.get("kind") == "scene"]
+        talks = [a["text"] for a in rows if a.get("kind") == "talking"]
         scene = f"SCENE worked out during the conversation (a guess, may be wrong): {scenes[-1]}\n" if scenes else ""
+        if talks:
+            scene += f"LIVE MODE THOUGHT THE USER WAS TALKING TO: {talks[-1]} (a guess; check it against the transcript)\n"
         if not alerts:
             return scene.strip()
         return scene + ("LIVE HEADS-UPS ALREADY SENT during this conversation (from a partial live transcript):\n" +
@@ -257,6 +269,12 @@ class Analyzer:
         if vendor.startswith("Recorded at:"):
             ctx.append("WHERE IT HAPPENED (GPS from the user's phone via Bee): " + vendor.splitlines()[0][12:].strip() +
                        ". Use it to understand the setting (store, work, home, gym...).")
+        ctx.append(TALKING_RULE)
+        labels = re.findall(r"^([^:\n]{1,40}):", transcript, re.M)
+        if labels and len(labels) >= 4 and len(set(labels)) == 1 and \
+                labels[0].strip().lower() in me_names_of(settings):
+            ctx.append("Every line in this recording is the user's own voice: it's most likely them talking to "
+                       "themselves, a voice note, or one side of a phone call.")
         told = situation_at(self.store, conv_local)
         if told:
             ctx.append(context_line(told) + "\nUse it to understand who's who (e.g. staff vs. you, boss vs. friend) "

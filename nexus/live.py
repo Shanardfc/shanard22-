@@ -62,10 +62,13 @@ Fields:
 - "say": the exact words the user could say next, in first person, in the USER's own casual way of talking (their
   slang, short). Never formal, corporate or over-apologetic ("I'm sorry, I think there's been a misunderstanding").
   Required for tone, misunderstanding and advice. Empty for the others.
+"talking": "conversation" if the user is going back and forth with someone; "solo" if it's one person talking to
+themselves (thinking out loud, a voice note, practising, venting to no one); "call" if it sounds like one side of a
+phone call; "background" if it's only other people/TV and the user isn't part of it.
 "scene": where the user is + what they're doing + who with, max 15 words, ONLY from clear evidence (what the user
 told you, or what's obvious in the conversation). Repeat the current scene if nothing changed; "" if unclear.
 Only include things genuinely useful right now; small talk needs nothing. At most one advice. Don't repeat ALREADY SENT.
-Reply with JSON only: {{"scene": "...", "alerts": [{{"kind":
+Reply with JSON only: {{"talking": "...", "scene": "...", "alerts": [{{"kind":
 "instruction|deadline|commitment|misunderstanding|tone|advice", "quote": "...", "note": "...", "say": "..."}}]}}"""
 
 # Separate, single-purpose step: a small model does this well (tested on the user's PC: ~13 s on CPU).
@@ -107,6 +110,32 @@ def snippet(text: str, m: re.Match, words: int = 7) -> str:
     before = text[:m.start()].split()[-words:]
     after = text[m.end():].split()[:words]
     return " ".join(before + [m.group(0)] + after).strip(" ,.;")
+
+
+TALKING_NOTE = {
+    "conversation": "someone else, back and forth",
+    "solo": "nobody - they're talking to themselves (thinking out loud, a voice note, practising). Treat it as their "
+            "own thoughts: no tone or misunderstanding pings, no imaginary 'other person'",
+    "call": "someone on a phone call; Bee may only hear the user's side",
+    "background": "nobody - other people or TV are talking and the user isn't part of it",
+}
+
+
+def me_names_of(settings: dict) -> set:
+    name = (settings.get("user_name") or "").strip().lower()
+    return {"me", "user", "myself"} | ({name} if name else set())
+
+
+def talk_mode_from_speakers(speakers: list, me_names: set) -> str:
+    """Only for clear-cut cases: every recent line is the user's (solo). Unlabelled/Unknown lines decide nothing,
+    because Bee often labels the user as Unknown too."""
+    labels = [str(s).strip().lower() for s in speakers if s not in (None, "", "?")]
+    if len(labels) >= 4 and all(lb in me_names for lb in labels):
+        return "solo"
+    others = {lb for lb in labels if lb not in me_names and lb != "unknown"}
+    if any(lb in me_names for lb in labels) and others:
+        return "conversation"          # the user AND another named person
+    return ""
 
 
 # A tone ping needs real disrespect in the line itself, not just casual slang or swearing.
@@ -167,6 +196,8 @@ class _Conv:
         self.started = time.monotonic()
         self.checks = 0
         self.scene = ""          # where/what, worked out during the conversation
+        self.talking = ""        # conversation | solo | call | background (who the user is talking to)
+        self._talk_votes: list[str] = []
         self.summary = ""        # Bee's own running title/summary, if it sends one
 
     def transcript(self) -> str:
@@ -352,7 +383,7 @@ class LiveCoach:
         new_part = format_utterances(new_utts)
         with self.lock:
             newest = max((u.get("_arrived", 0) for u in c.utts), default=time.monotonic())
-        already = [a["text"] for a in self.store.live_alerts(conv_key=c.key) if a.get("kind") != "scene"]
+        already = [a["text"] for a in self.store.live_alerts(conv_key=c.key) if a.get("kind") not in {"scene", "talking"}]
         settings = self.store.get_settings()
         name = settings.get("user_name") or "the user"
         msgs = [{"role": "system", "content": LIVE_SYSTEM + "\n\n" + LIVE_PROMPT.format(name=name)},
@@ -371,6 +402,7 @@ class LiveCoach:
             return 0
         took = time.monotonic() - t0
         self._update_scene(c, data.get("scene"))
+        self._update_talking(c, data.get("talking"), [u.get("speaker") for u in view[-12:]], me_names_of(settings))
         log.info("Live check took %.1fs (%d alerts proposed)", took, len(alerts) if isinstance(alerts, list) else 0)
         name = (settings.get("user_name") or "").strip().lower()
         me_names = {"me", "user", "myself"} | ({name} if name else set())
@@ -384,6 +416,10 @@ class LiveCoach:
             return None
 
         proposals = []
+        if c.talking in {"solo", "background"}:
+            # Nobody to be rude to / misunderstand: the user is talking to themselves, or isn't in the conversation.
+            alerts = [a for a in alerts if isinstance(a, dict) and str(a.get("kind") or "").lower() in
+                      ({"commitment", "deadline", "advice"} if c.talking == "solo" else {"deadline"})]
         for a in alerts if isinstance(alerts, list) else []:
             if not isinstance(a, dict):
                 continue
@@ -451,11 +487,30 @@ class LiveCoach:
             lines.append(f"- GPS from the user's phone (Bee): {place}")
         if c.scene:
             lines.append(f"- Scene so far: {c.scene}")
+        if c.talking:
+            lines.append("- Who the user is talking to: " + TALKING_NOTE.get(c.talking, c.talking))
         if c.summary:
             lines.append(f"- Bee's summary so far: {c.summary}")
         now = datetime.now().astimezone()
         lines.append(f"- Local time: {now.strftime('%A %H:%M')}")
         return "WHAT'S GOING ON:\n" + "\n".join(lines)
+
+    def _update_talking(self, c: _Conv, guess, speakers: list, me_names: set) -> None:
+        """Conversation with someone, or the user talking to themselves? Bee's speaker names decide when they're
+        clear; otherwise the model's read has to agree twice in a row before it changes anything."""
+        by_labels = talk_mode_from_speakers(speakers, me_names)
+        guess = str(guess or "").strip().lower()
+        if by_labels:
+            new = by_labels
+        elif guess in TALKING_NOTE:
+            c._talk_votes = (c._talk_votes + [guess])[-2:]
+            new = guess if len(c._talk_votes) == 2 and len(set(c._talk_votes)) == 1 else c.talking
+        else:
+            new = c.talking
+        if new != c.talking:
+            c.talking = new
+            self.store.add_live_alert(c.key, c.bee_id, "talking", new, sent=False)
+            log.info("Live: talking mode is now %s", new)
 
     def _update_scene(self, c: _Conv, scene) -> None:
         scene = re.sub(r"\s+", " ", str(scene or "")).strip().strip('."')[:120]
