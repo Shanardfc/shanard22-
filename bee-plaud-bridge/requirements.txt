@@ -1,0 +1,3 @@
+bleak>=0.22
+# Optional: synthesized-speech output for `feed --tts` (uses Windows SAPI5 voices)
+pyttsx3>=2.90

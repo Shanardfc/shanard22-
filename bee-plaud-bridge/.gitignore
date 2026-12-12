@@ -1,0 +1,4 @@
+diagnostics/
+plaud-import/
+__pycache__/
+.venv/
